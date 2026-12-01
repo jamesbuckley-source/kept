@@ -461,6 +461,47 @@ pub fn theme_remove(app: AppHandle, id: String) -> Result<()> {
     crate::themes::remove(&themes_dir(&app)?, &id)
 }
 
+/// Fixed name of the picture painted behind the title bar and toolbar.
+const THEME_BACKDROP: &str = "theme-background.jpg";
+/// Longest edge of that picture, in pixels. Both rows together are a strip a few
+/// dozen pixels tall, so anything larger is only ever downscaled by the webview.
+const THEME_BACKDROP_MAX_EDGE: u32 = 2560;
+
+/// Stores a picture for the two top rows, or clears it when `path` is empty.
+///
+/// The file is re-encoded into the media folder rather than linked where it sits,
+/// so the backdrop survives the original being moved and is served over the
+/// scheme the webview already trusts. Returns the stored name, empty once cleared.
+#[tauri::command]
+pub fn theme_background(state: State<'_, AppState>, path: String) -> Result<String> {
+    let dir = state.store.media_dir().to_path_buf();
+    let target = dir.join(THEME_BACKDROP);
+    // Clearing and replacing share one path, so a replaced picture leaves nothing
+    // behind under the old contents.
+    let _ = std::fs::remove_file(&target);
+    if path.trim().is_empty() {
+        return Ok(String::new());
+    }
+
+    let bytes = std::fs::read(&path)
+        .map_err(|e| AppError::msg(format!("could not read {path}: {e}")))?;
+    let picture = image::load_from_memory(&bytes)
+        .map_err(|e| AppError::msg(format!("that picture could not be read: {e}")))?;
+    let picture = if picture.width().max(picture.height()) > THEME_BACKDROP_MAX_EDGE {
+        picture.thumbnail(THEME_BACKDROP_MAX_EDGE, THEME_BACKDROP_MAX_EDGE)
+    } else {
+        picture
+    };
+
+    std::fs::create_dir_all(&dir)?;
+    let file = std::fs::File::create(&target)?;
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(file, 82);
+    encoder
+        .encode_image(&picture)
+        .map_err(|e| AppError::msg(format!("that picture could not be stored: {e}")))?;
+    Ok(THEME_BACKDROP.to_string())
+}
+
 /// The privacy grants the capture and paste features need on macOS.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

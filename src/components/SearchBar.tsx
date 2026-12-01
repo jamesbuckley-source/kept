@@ -54,6 +54,8 @@ interface SearchBarProps {
   canSaveSearch: boolean;
   /** Opens the small window used to type a new clip. */
   onAddClip: () => void;
+  /** True when a picture spans both top rows, so the row lets it show through. */
+  overImage?: boolean;
 }
 
 /**
@@ -110,6 +112,7 @@ export function SearchBar({
   onSaveSearch,
   canSaveSearch,
   onAddClip,
+  overImage = false,
 }: SearchBarProps) {
   // The window can be dragged narrow, and the sidebar can fold away under it, so
   // the toolbar watches its own width rather than the window's.
@@ -159,7 +162,13 @@ export function SearchBar({
   );
 
   return (
-    <div className="shrink-0 border-b border-edge bg-panel">
+    <div
+      className={`shrink-0 border-b border-edge ${
+        overImage
+          ? "bg-[color-mix(in_srgb,var(--color-tool-bar)_55%,transparent)]"
+          : "bg-tool-bar"
+      }`}
+    >
       <div ref={rowRef} className="flex items-center gap-2 px-3 py-2">
         <IconSearch className="size-3.5 shrink-0 text-ink-faint" />
 

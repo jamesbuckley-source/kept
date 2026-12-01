@@ -5,8 +5,15 @@ The two-way light/dark switch is now a theme system, all of it in
 
 - **Eight palettes in one row:** Dark and Light sit beside Midnight, Slate,
   Sandstone, Forest, Mono and High contrast, each with a swatch of what it paints.
-  One press sets all twelve colours at once, so a theme never leaves a stray tone
+  One press sets all fourteen colours at once, so a theme never leaves a stray tone
   from the one before it behind.
+- **The title bar and the toolbar have their own colours.** The two rows at the top
+  of the window used to share the surface colour; they are now separate tokens, so
+  the header can sit a shade deeper than the search row or match it exactly.
+- **A picture behind both top rows.** *Top background image* takes a PNG or JPEG and
+  spans the title bar and the toolbar, cropped to fill. Kept stores its own copy in
+  the media folder, so the file you picked can be moved or deleted afterwards, and
+  the two rows keep their colours as a tint over the picture.
 - **The capture overlays follow the theme.** A palette can carry the colour the
   region border, window highlight and size chip draw with; it lands in the outline
   setting, so it can still be changed afterwards.

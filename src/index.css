@@ -3,6 +3,8 @@
 @theme {
   --color-canvas: #0b0e14;
   --color-panel: #12161f;
+  --color-title-bar: #0e121a;
+  --color-tool-bar: #151a25;
   --color-panel-2: #181d29;
   --color-panel-3: #1f2533;
   --color-edge: #252c3b;

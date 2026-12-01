@@ -249,6 +249,10 @@ export interface ThemeColors {
   accent: string;
   accentHi: string;
   danger: string;
+  /** The title bar row; `panel` when the palette predates the choice. */
+  titleBar?: string;
+  /** The search and tools row under it, on the same rule. */
+  toolBar?: string;
 }
 
 export type ThemeMode = "dark" | "light" | "custom" | "theme";
@@ -299,6 +303,8 @@ export interface Theme {
   /** The bundled or imported preset in use, when `mode` is "theme". */
   id: string;
   colors: ThemeColors;
+  /** Media file name of the picture spanning the two top rows; empty for none. */
+  backgroundImage: string;
 }
 
 /** A named palette: bundled with Kept, or imported from a theme file. */
@@ -308,6 +314,8 @@ export interface ThemePreset {
   colors: ThemeColors;
   /** Colour of the capture overlays; the global setting when absent. */
   captureOutline?: string;
+  /** Media file name of a picture spanning the two top rows, when it carries one. */
+  backgroundImage?: string;
   author?: string;
   /** Bundled presets can be applied but not removed. */
   builtin: boolean;

@@ -22,6 +22,8 @@ export const DARK_COLORS: ThemeColors = {
   accent: "#6d8cff",
   accentHi: "#8aa2ff",
   danger: "#ff6b6b",
+  titleBar: "#0e121a",
+  toolBar: "#151a25",
 };
 
 export const LIGHT_COLORS: ThemeColors = {
@@ -37,12 +39,19 @@ export const LIGHT_COLORS: ThemeColors = {
   accent: "#3559d6",
   accentHi: "#2748b8",
   danger: "#cf3b3b",
+  titleBar: "#f7f9fd",
+  toolBar: "#ffffff",
 };
+
+/** A palette with every slot filled, which is what the interface paints with. */
+export type ResolvedColors = Required<ThemeColors>;
 
 /** Editable palette entries, in the order the settings page lists them. */
 export const COLOR_FIELDS: { key: keyof ThemeColors; label: string; hint: string }[] = [
   { key: "canvas", label: "Background", hint: "The window behind everything else." },
-  { key: "panel", label: "Surface", hint: "Sidebar, title bar and settings background." },
+  { key: "panel", label: "Surface", hint: "Sidebar, settings and preview backgrounds." },
+  { key: "titleBar", label: "Title bar", hint: "The row with the Kept mark and the window buttons." },
+  { key: "toolBar", label: "Toolbar", hint: "The search and tools row under the title bar." },
   { key: "panel2", label: "Raised surface", hint: "Inputs, cards and hover states." },
   { key: "panel3", label: "Sunken surface", hint: "Chips, badges and pressed states." },
   { key: "edge", label: "Border", hint: "Dividers and control outlines." },
@@ -55,11 +64,15 @@ export const COLOR_FIELDS: { key: keyof ThemeColors; label: string; hint: string
   { key: "danger", label: "Danger", hint: "Delete actions and error banners." },
 ];
 
-export function resolveColors(theme: Theme): ThemeColors {
-  if (theme.mode === "light") return LIGHT_COLORS;
-  // A preset carries the palette it was applied with, so it needs no lookup here.
-  if (theme.mode === "custom" || theme.mode === "theme") return theme.colors;
-  return DARK_COLORS;
+export function resolveColors(theme: Theme): ResolvedColors {
+  const base: ThemeColors =
+    theme.mode === "light" ? LIGHT_COLORS : theme.mode === "dark" ? DARK_COLORS : theme.colors;
+  const colors = { ...base } as ResolvedColors;
+  // Palettes written before the two top rows had colours of their own keep
+  // using the surface colour, so an older theme looks exactly as it did.
+  colors.titleBar = colors.titleBar ?? colors.panel;
+  colors.toolBar = colors.toolBar ?? colors.panel;
+  return colors;
 }
 
 function parseHex(hex: string): [number, number, number] {
@@ -95,6 +108,8 @@ export function applyTheme(theme: Theme) {
 
   root.setProperty("--color-canvas", colors.canvas);
   root.setProperty("--color-panel", colors.panel);
+  root.setProperty("--color-title-bar", colors.titleBar);
+  root.setProperty("--color-tool-bar", colors.toolBar);
   root.setProperty("--color-panel-2", colors.panel2);
   root.setProperty("--color-panel-3", colors.panel3);
   root.setProperty("--color-edge", colors.edge);

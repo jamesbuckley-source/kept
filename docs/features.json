@@ -2,7 +2,7 @@
   "format": "copypaste-feature-tracker",
   "version": 1,
   "title": "Kept features",
-  "updatedAt": "2026-11-28T00:53:29.238Z",
+  "updatedAt": "2026-12-01T01:58:12.418Z",
   "features": [
     {
       "id": "copy-label-appears-too-late",
@@ -4279,6 +4279,27 @@
       ],
       "updatedAt": "2026-11-28T00:06:29.934Z",
       "shippedIn": "1.3.1"
+    },
+    {
+      "id": "title-bar-and-toolbar-colors-with-a-top-background-image",
+      "title": "Title bar and toolbar colors with a top background image",
+      "area": "Interface",
+      "status": "shipped",
+      "summary": "Each of the two top rows gets its own theme color (title bar and toolbar), and a chosen picture can be set to span both rows behind them. Every bundled theme carries both new colors; a palette from before them falls back to the surface color. The picture is chosen in Settings > Appearance, re-encoded into the media folder as theme-background.jpg (so the picked file can move), and the two rows paint their colors as a 55% tint over it. Presets apply their own picture, or clear the one in use.",
+      "owner": "",
+      "references": [
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/themes.rs",
+        "src-tauri/src/commands.rs",
+        "src-tauri/src/media.rs",
+        "src/lib/theme.ts",
+        "src/components/SettingsPanel.tsx",
+        "src/components/TitleBar.tsx",
+        "src/components/SearchBar.tsx",
+        "src/App.tsx"
+      ],
+      "updatedAt": "2026-12-01T02:55:00.000Z",
+      "shippedIn": "next"
     }
   ]
 }

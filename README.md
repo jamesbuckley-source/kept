@@ -526,9 +526,14 @@ Every window paints the theme's canvas color natively before its page draws, so 
 sticky clip or Stacks never flashes the platform's default background first. The capture
 overlays keep their transparency and are left alone.
 
-A preset sets all twelve colours at once — Midnight, Slate, Sandstone, Forest, Mono and High
+A preset sets all fourteen colours at once — Midnight, Slate, Sandstone, Forest, Mono and High
 contrast ship with the app — and, when it carries one, the colour the capture overlays draw with;
-that lands in the global outline field, so it stays editable afterwards. **Import theme…** reads a
+that lands in the global outline field, so it stays editable afterwards. Two of those colours are
+the rows at the top of the window: **Title bar** and **Toolbar** paint the header and the search and
+tools row under it, so the two can be told apart or made to match. **Top background image** puts one
+picture behind both rows, cropped to fill; Kept re-encodes it into its own media folder, so the
+chosen file can be moved or deleted afterwards, and the rows take on their colours as a tint over
+it rather than covering it. **Import theme…** reads a
 `.zip` holding a `theme.json` (or a bare `theme.json`) and refuses anything incomplete: every colour
 must be present and a real hex value, the name must be there, and the archive is only ever read for
 that one file, never extracted. Imported themes are stored as one file each under the app data
@@ -569,10 +574,12 @@ the card, where the copy lands in the history as its own text clip so it can be 
 searched later.
 Images are additionally scanned for faces, also in the background — see [Facial recognition](#facial-recognition).
 
-Themes are stored as a palette of twelve color tokens. Rather than shipping two stylesheets, the
+Themes are stored as a palette of fourteen color tokens. Rather than shipping two stylesheets, the
 selected palette is written onto the document as `--color-*` custom properties, which is what the
 Tailwind utilities already compile to — so a theme change repaints everything without a rebuild.
-Custom mode exposes every token as a swatch plus a hex field.
+Custom mode exposes every token as a swatch plus a hex field. A palette written before the title bar
+and the toolbar had colours of their own has neither, and those two rows fall back to the surface
+colour, which is how they were painted before.
 
 Interface scaling uses CSS `zoom` on `#root`, which re-lays-out instead of resampling, so text
 stays crisp. The layout fills the window at every scale — zoomed elements resolve their

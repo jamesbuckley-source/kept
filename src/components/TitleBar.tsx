@@ -55,6 +55,11 @@ interface TitleBarProps {
   /** Opens the paste stack in its own window. */
   onOpenStack: () => void;
   onHide: () => void;
+  /**
+   * True when a picture spans both top rows, so this row lets it show through
+   * its colour instead of covering it.
+   */
+  overImage?: boolean;
 }
 
 /**
@@ -86,6 +91,7 @@ export function TitleBar({
   stackCount,
   onOpenStack,
   onHide,
+  overImage = false,
 }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -214,7 +220,11 @@ export function TitleBar({
   return (
     <header
       data-drag-window
-      className="flex shrink-0 items-center gap-2.5 border-b border-edge bg-panel py-2 pl-3 pr-1.5"
+      className={`flex shrink-0 items-center gap-2.5 border-b border-edge py-2 pl-3 pr-1.5 ${
+        overImage
+          ? "bg-[color-mix(in_srgb,var(--color-title-bar)_55%,transparent)]"
+          : "bg-title-bar"
+      }`}
     >
       <span data-drag-window className="flex shrink-0 items-center">
         <KeptMark className="h-[18px] w-auto text-ink" />

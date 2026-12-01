@@ -26,6 +26,7 @@ import {
   keptcraftRelease,
   themeImport,
   themeRemove,
+  themeBackground,
   themesList,
   type KeptCraftRelease,
   installFfmpeg,
@@ -888,9 +889,10 @@ function ThemeChip({
  * The theme picker, as one searchable row.
  *
  * Dark and Light sit in the strip next to the other palettes they are; every entry
- * fills in all twelve colours at once and, when it carries one, the capture overlay
- * colour. Customize is the way out of the presets, and the colour pickers only
- * appear once a colour is being changed by hand.
+ * fills in all fourteen colours at once and, when it carries them, the capture
+ * overlay colour and a picture for the two top rows. Customize is the way out of
+ * the presets, and the colour pickers only appear once a colour is being changed
+ * by hand.
  */
 function themeRows(
   theme: Theme,
@@ -898,6 +900,8 @@ function themeRows(
   onChange: (next: Theme) => void,
   onApplyPreset: (preset: ThemePreset) => void,
   onImport: () => void,
+  onChooseImage: () => void,
+  onClearImage: () => void,
   onRemovePreset: (preset: ThemePreset) => void,
   busy: boolean,
 ): ReactNode {
@@ -930,7 +934,14 @@ function themeRows(
             <button
               type="button"
               aria-pressed={theme.mode === "custom"}
-              onClick={() => onChange({ mode: "custom", id: "", colors: resolveColors(theme) })}
+              onClick={() =>
+                onChange({
+                  mode: "custom",
+                  id: "",
+                  colors: resolveColors(theme),
+                  backgroundImage: theme.backgroundImage,
+                })
+              }
               title="Pick every colour yourself"
               className={`rounded border px-2 py-0.5 text-[10px] transition-colors ${
                 theme.mode === "custom"
@@ -952,6 +963,37 @@ function themeRows(
         </div>
       }
     />,
+    <Row
+      key="top-image"
+      label="Top background image"
+      hint="One picture spanning the title bar and the toolbar. Kept keeps its own copy, so the original can be moved or deleted."
+      control={
+        <div className="flex items-center gap-1">
+          <span className="max-w-[120px] truncate text-[10px] text-ink-faint">
+            {theme.backgroundImage ? "Image set" : "No image"}
+          </span>
+          <button
+            type="button"
+            onClick={onChooseImage}
+            disabled={busy}
+            className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-40"
+          >
+            Choose image…
+          </button>
+          {theme.backgroundImage && (
+            <button
+              type="button"
+              onClick={onClearImage}
+              disabled={busy}
+              title="Remove the background image"
+              className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-danger disabled:opacity-40"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      }
+    />,
   ];
 
   if (theme.mode === "custom") {
@@ -970,6 +1012,7 @@ function themeRows(
                   mode: "custom",
                   id: "",
                   colors: { ...colors, [field.key]: value },
+                  backgroundImage: theme.backgroundImage,
                 })
               }
             />
@@ -1164,11 +1207,13 @@ export function SettingsPanel({
   useEffect(() => refreshPresets(), [refreshPresets]);
 
   /**
-   * Applies a preset: its twelve colours, and the capture outline it carries.
+   * Applies a preset: its fourteen colours, and the capture outline and top
+   * picture it carries.
    *
    * The outline goes into the global setting rather than beside it, so the field
    * below stays the one place the overlay colour comes from and can be changed
-   * after a preset has been picked.
+   * after a preset has been picked. A preset that has no picture clears the one
+   * in use, which is what makes a preset the whole look.
    */
   const applyPreset = (preset: ThemePreset) => {
     setThemeError(null);
@@ -1177,7 +1222,12 @@ export function SettingsPanel({
     const mode: ThemeMode =
       preset.id === "dark" ? "dark" : preset.id === "light" ? "light" : "theme";
     const patch: Partial<Settings> = {
-      theme: { mode, id: mode === "theme" ? preset.id : "", colors: preset.colors },
+      theme: {
+        mode,
+        id: mode === "theme" ? preset.id : "",
+        colors: preset.colors,
+        backgroundImage: preset.backgroundImage ?? "",
+      },
     };
     if (preset.captureOutline) patch.captureOutline = preset.captureOutline;
     void onPatch(patch);
@@ -1202,6 +1252,37 @@ export function SettingsPanel({
     } finally {
       setThemeBusy(false);
     }
+  };
+
+  /**
+   * Picks a picture for the two top rows. The backend re-encodes it into the
+   * media folder, so the theme stores a name of its own rather than the path that
+   * was chosen, which may be gone by the next launch.
+   */
+  const chooseTopImage = async () => {
+    setThemeError(null);
+    if (!settings) return;
+    try {
+      const picked = await openDialog({
+        directory: false,
+        multiple: false,
+        title: "Choose a background image",
+        filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg"] }],
+      });
+      if (typeof picked !== "string") return;
+      const name = await themeBackground(picked);
+      void onPatch({ theme: { ...settings.theme, backgroundImage: name } });
+    } catch (e) {
+      setThemeError(errorMessage(e));
+    }
+  };
+
+  const clearTopImage = () => {
+    setThemeError(null);
+    if (!settings) return;
+    void themeBackground("")
+      .then(() => onPatch({ theme: { ...settings.theme, backgroundImage: "" } }))
+      .catch((e) => setThemeError(errorMessage(e)));
   };
 
   const removeTheme = (preset: ThemePreset) => {
@@ -1748,6 +1829,8 @@ export function SettingsPanel({
             (next) => void onPatch({ theme: next }),
             applyPreset,
             () => void importTheme(),
+            () => void chooseTopImage(),
+            clearTopImage,
             removeTheme,
             themeBusy,
           )}

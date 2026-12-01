@@ -60,6 +60,13 @@ pub struct ThemeColors {
     pub accent: String,
     pub accent_hi: String,
     pub danger: String,
+    /// The title bar row. Optional so a palette written before the row had its
+    /// own colour keeps painting it with `panel`, as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_bar: Option<String>,
+    /// The search and tools row under the title bar, on the same rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_bar: Option<String>,
 }
 
 impl ThemeColors {
@@ -78,6 +85,8 @@ impl ThemeColors {
             accent: "#6d8cff".into(),
             accent_hi: "#8aa2ff".into(),
             danger: "#ff6b6b".into(),
+            title_bar: Some("#0e121a".into()),
+            tool_bar: Some("#151a25".into()),
         }
     }
 
@@ -95,6 +104,8 @@ impl ThemeColors {
             accent: "#3559d6".into(),
             accent_hi: "#2748b8".into(),
             danger: "#cf3b3b".into(),
+            title_bar: Some("#f7f9fd".into()),
+            tool_bar: Some("#ffffff".into()),
         }
     }
 
@@ -117,6 +128,10 @@ impl ThemeColors {
         ] {
             *slot = normalize_hex(slot).unwrap_or(fallback);
         }
+        // A missing row colour is left missing rather than filled with the dark
+        // one, so an older palette keeps following its own panel colour.
+        self.title_bar = self.title_bar.take().and_then(|value| normalize_hex(&value));
+        self.tool_bar = self.tool_bar.take().and_then(|value| normalize_hex(&value));
         self
     }
 }
@@ -196,6 +211,10 @@ pub struct Theme {
     /// Only consulted in custom and preset mode; kept so switching back and forth
     /// does not lose hand-picked colors.
     pub colors: ThemeColors,
+    /// Name in the media folder of the picture painted behind the title bar and
+    /// the toolbar; empty for no picture. A name rather than a path keeps the
+    /// webview on the one scheme it is already allowed to load pictures from.
+    pub background_image: String,
 }
 
 impl Default for Theme {
@@ -204,6 +223,7 @@ impl Default for Theme {
             mode: "dark".into(),
             id: String::new(),
             colors: ThemeColors::dark(),
+            background_image: String::new(),
         }
     }
 }
@@ -231,6 +251,11 @@ impl Theme {
             }
         }
         self.colors = self.colors.sanitized();
+        // Only a name the media allowlist would serve is worth keeping: anything
+        // else could never be drawn, and a path here would be a filesystem probe.
+        if !crate::media::is_safe_name(&self.background_image) {
+            self.background_image.clear();
+        }
         self
     }
 
@@ -1345,6 +1370,53 @@ mod tests {
             .update_settings(&serde_json::json!({ "theme": { "mode": "light" } }))
             .unwrap();
         assert_eq!(light.theme.mode, "light");
+    }
+
+    #[test]
+    fn a_palette_from_before_the_top_rows_had_colors_still_loads() {
+        let store = memory_store();
+        let loaded = store
+            .update_settings(&serde_json::json!({
+                "theme": {
+                    "mode": "custom",
+                    "colors": { "canvas": "#123456", "panel": "#1a2436" }
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            loaded.theme.colors.title_bar, None,
+            "the frontend falls back to the surface colour rather than a dark one"
+        );
+        assert_eq!(loaded.theme.colors.tool_bar, None);
+
+        let painted = store
+            .update_settings(&serde_json::json!({
+                "theme": {
+                    "mode": "custom",
+                    "colors": { "titleBar": "#111111", "toolBar": "not-a-color" }
+                }
+            }))
+            .unwrap();
+        assert_eq!(painted.theme.colors.title_bar.as_deref(), Some("#111111"));
+        assert_eq!(painted.theme.colors.tool_bar, None);
+    }
+
+    #[test]
+    fn the_top_background_image_must_be_a_media_name() {
+        let store = memory_store();
+        let kept = store
+            .update_settings(&serde_json::json!({
+                "theme": { "backgroundImage": "theme-background.jpg" }
+            }))
+            .unwrap();
+        assert_eq!(kept.theme.background_image, "theme-background.jpg");
+
+        for junk in ["../../secrets.png", "C:/Users/me/wall.png", "wall paper.png"] {
+            let cleared = store
+                .update_settings(&serde_json::json!({ "theme": { "backgroundImage": junk } }))
+                .unwrap();
+            assert_eq!(cleared.theme.background_image, "", "{junk} was kept");
+        }
     }
 
     #[test]

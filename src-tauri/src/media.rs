@@ -308,19 +308,25 @@ pub fn preview_png(bytes: &[u8]) -> Result<Vec<u8>> {
     encode_rgba_png(&thumb)
 }
 
-/// Maps a media file name to a path, or `None` if it is not a name this app
-/// generated.
+/// Whether `name` is a bare file name the `media` scheme may serve.
 ///
-/// The `media` URI scheme is reachable from the webview, so this allowlist is the
-/// boundary that keeps `../../` style names from being served from disk.
-pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
+/// The scheme is reachable from the webview, so this allowlist is the boundary
+/// that keeps `../../` style names from being served from disk. It is shared with
+/// the settings' theme backdrop, which stores a name on the same terms.
+pub fn is_safe_name(name: &str) -> bool {
     if name.is_empty() || name.len() > 128 {
-        return None;
+        return false;
     }
     let safe = name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
-    if !safe || name.contains("..") {
+    safe && !name.contains("..")
+}
+
+/// Maps a media file name to a path, or `None` if it is not a name this app
+/// generated.
+pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
+    if !is_safe_name(name) {
         return None;
     }
     let path = dir.join(name);

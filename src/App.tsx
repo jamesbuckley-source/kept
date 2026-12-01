@@ -118,6 +118,7 @@ import {
   saveClips,
   saveColorPalette,
   loadLinkPreview,
+  mediaUrl,
   setClipArchive,
   setClipCollections,
   setClipSavedGif,
@@ -3422,6 +3423,25 @@ function MainApp() {
     if (settings?.theme) applyTheme(settings.theme);
   }, [settings?.theme]);
 
+  // The picture behind the two top rows is a stored media file, so it is fetched
+  // over the same scheme the thumbnails use rather than from where it was picked.
+  // It only counts once it has actually loaded: a name whose file is gone (a theme
+  // file from another machine, say) must leave the rows solid rather than let them
+  // sit at their see-through tint over nothing.
+  const topImageName = settings?.theme.backgroundImage ?? "";
+  const [topImageLoaded, setTopImageLoaded] = useState(false);
+  useEffect(() => {
+    setTopImageLoaded(false);
+    if (!topImageName) return;
+    const probe = new Image();
+    probe.onload = () => setTopImageLoaded(true);
+    probe.src = mediaUrl(topImageName);
+    return () => {
+      probe.onload = null;
+    };
+  }, [topImageName]);
+  const topImage = topImageLoaded ? mediaUrl(topImageName) : null;
+
   // The add-clip window is a single small form: none of the history chrome, list
   // shortcuts or sidebar belong in it.
   if (route === "add-clip") return <AddClipForm />;
@@ -3470,39 +3490,83 @@ function MainApp() {
       }}
     >
     <div className="relative flex h-full flex-col bg-canvas">
-      {!standaloneSettings && (
-        <TitleBar
-          subtitle={
-            route === "settings"
-              ? "Settings"
-              : `${activeFilter}${
-                  notesArchive && view.kind === "collection" && view.id === notesArchive.id
-                    ? " · kept forever"
-                    : ""
-                }${query ? ` · “${query}”` : ""}`
-          }
-          settingsOpen={route === "settings"}
-          onToggleSettings={() =>
-            openSettingsWindow().catch((e) => setError(errorMessage(e)))
-          }
-          showCaptureIcons={settings?.showTitlebarCaptureIcons ?? true}
-          onPickColor={pickColor}
-          captureMode={settings?.captureMode ?? "region"}
-          onRememberCaptureMode={rememberCaptureMode}
-          onCaptureRegion={captureRegion}
-          onCaptureWindow={captureWindow}
-          onCaptureScreen={captureScreen}
-          onCapturePrevious={capturePrevious}
-          onCaptureScrolling={captureScrolling}
-          onCaptureText={captureText}
-          onCaptureQr={captureQr}
-          onOpenRuler={startRuler}
-          onRecord={openRecordToolbar}
-          stackCount={stack.count}
-          onOpenStack={openStack}
-          onHide={() => void hideWindow()}
-        />
-      )}
+      {/* The two top rows share one picture, so they live in one element that
+          paints it behind both of them. */}
+      <div
+        className="relative flex shrink-0 flex-col"
+        style={
+          topImage
+            ? {
+                backgroundImage: `url("${topImage}")`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+              }
+            : undefined
+        }
+      >
+        {!standaloneSettings && (
+          <TitleBar
+            subtitle={
+              route === "settings"
+                ? "Settings"
+                : `${activeFilter}${
+                    notesArchive && view.kind === "collection" && view.id === notesArchive.id
+                      ? " · kept forever"
+                      : ""
+                  }${query ? ` · “${query}”` : ""}`
+            }
+            settingsOpen={route === "settings"}
+            onToggleSettings={() =>
+              openSettingsWindow().catch((e) => setError(errorMessage(e)))
+            }
+            showCaptureIcons={settings?.showTitlebarCaptureIcons ?? true}
+            onPickColor={pickColor}
+            captureMode={settings?.captureMode ?? "region"}
+            onRememberCaptureMode={rememberCaptureMode}
+            onCaptureRegion={captureRegion}
+            onCaptureWindow={captureWindow}
+            onCaptureScreen={captureScreen}
+            onCapturePrevious={capturePrevious}
+            onCaptureScrolling={captureScrolling}
+            onCaptureText={captureText}
+            onCaptureQr={captureQr}
+            onOpenRuler={startRuler}
+            onRecord={openRecordToolbar}
+            stackCount={stack.count}
+            onOpenStack={openStack}
+            onHide={() => void hideWindow()}
+            overImage={Boolean(topImage)}
+          />
+        )}
+
+        {route !== "settings" && view.kind !== "gifs" && view.kind !== "emoji" && (
+          <SearchBar
+            value={query}
+            onChange={setQuery}
+            inputRef={searchRef}
+            busy={loading}
+            resultCount={total}
+            activeFilter={activeFilter}
+            onClearFilter={() => setView({ kind: "all" })}
+            viewMode={viewMode}
+            onViewModeChange={changeViewMode}
+            onZoomChange={changeGridScale}
+            zoomPercent={gridPercent}
+            sortOrder={sortOrder}
+            onSortChange={(order) => void applyPatch({ sortOrder: order })}
+            chips={parsed.chips}
+            onRemoveChip={(token) => setQuery((current) => removeToken(current, token))}
+            includeArchived={includeArchived}
+            onToggleIncludeArchived={() => setIncludeArchived((current) => !current)}
+            onSaveSearch={() => setPrompt({ kind: "save-search" })}
+            canSaveSearch={query.trim().length > 0}
+            onAddClip={() =>
+              openAddClipWindow().catch((e) => setError(errorMessage(e)))
+            }
+            overImage={Boolean(topImage)}
+          />
+        )}
+      </div>
 
       {(banner || info) && (
         <div className="pointer-events-none absolute inset-x-0 top-11 z-40 flex justify-center px-3">
@@ -3663,31 +3727,6 @@ function MainApp() {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {view.kind !== "gifs" && view.kind !== "emoji" && (
             <>
-              <SearchBar
-                value={query}
-                onChange={setQuery}
-                inputRef={searchRef}
-                busy={loading}
-                resultCount={total}
-                activeFilter={activeFilter}
-                onClearFilter={() => setView({ kind: "all" })}
-                viewMode={viewMode}
-                onViewModeChange={changeViewMode}
-                onZoomChange={changeGridScale}
-                zoomPercent={gridPercent}
-                sortOrder={sortOrder}
-                onSortChange={(order) => void applyPatch({ sortOrder: order })}
-                chips={parsed.chips}
-                onRemoveChip={(token) => setQuery((current) => removeToken(current, token))}
-                includeArchived={includeArchived}
-                onToggleIncludeArchived={() => setIncludeArchived((current) => !current)}
-                onSaveSearch={() => setPrompt({ kind: "save-search" })}
-                canSaveSearch={query.trim().length > 0}
-                onAddClip={() =>
-                  openAddClipWindow().catch((e) => setError(errorMessage(e)))
-                }
-              />
-
               {picked.length > 1 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-accent/30 bg-accent/10 px-3 py-1.5 text-[11px] text-accent-hi">
                   <span className="shrink-0 whitespace-nowrap font-medium">

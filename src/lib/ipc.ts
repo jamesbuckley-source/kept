@@ -225,6 +225,16 @@ export function themeRemove(id: string): Promise<void> {
   return invoke("theme_remove", { id });
 }
 
+/**
+ * Stores a picture for the two top rows, or clears it when `path` is empty.
+ *
+ * The backend keeps its own copy, so the returned name is what the theme stores
+ * and what the window loads; the picked file may be moved afterwards.
+ */
+export function themeBackground(path: string): Promise<string> {
+  return invoke<string>("theme_background", { path });
+}
+
 /** A QR code read out of a picture. */
 export interface ScannedCode {
   /** Exactly what the code holds. */

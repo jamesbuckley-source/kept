@@ -263,6 +263,7 @@ pub fn run() {
             commands::themes_list,
             commands::theme_import,
             commands::theme_remove,
+            commands::theme_background,
             commands::clip_notes,
             commands::ensure_color_scheme,
             commands::add_scheme_color,

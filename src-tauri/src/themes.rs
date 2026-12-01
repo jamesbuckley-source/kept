@@ -34,6 +34,9 @@ pub struct ThemePreset {
     /// Colour of the capture overlays; the global setting when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capture_outline: Option<String>,
+    /// Picture spanning the title bar and toolbar, as a media file name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
     /// Bundled presets can be applied but not removed.
@@ -48,6 +51,10 @@ struct ThemeDoc {
     colors: ThemeColors,
     #[serde(default)]
     capture_outline: Option<String>,
+    /// A media file name, so a file shared between machines can only point at
+    /// something this app already stores.
+    #[serde(default)]
+    background_image: Option<String>,
     #[serde(default)]
     author: Option<String>,
 }
@@ -71,6 +78,7 @@ pub fn builtins() -> Vec<ThemePreset> {
         name: name.to_string(),
         colors,
         capture_outline: outline.map(str::to_string),
+        background_image: None,
         author: None,
         builtin: true,
     };
@@ -96,6 +104,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#4f8cff".into(),
                 accent_hi: "#85b1ff".into(),
                 danger: "#ff6b6b".into(),
+                title_bar: Some("#081020".into()),
+                tool_bar: Some("#0f1a2e".into()),
             },
             Some("#4f8cff"),
         ),
@@ -115,6 +125,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#4fc3bb".into(),
                 accent_hi: "#7fd8d2".into(),
                 danger: "#ff7a7a".into(),
+                title_bar: Some("#1b2025".into()),
+                tool_bar: Some("#232930".into()),
             },
             Some("#4fc3bb"),
         ),
@@ -134,6 +146,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#a75f24".into(),
                 accent_hi: "#84491a".into(),
                 danger: "#b3261e".into(),
+                title_bar: Some("#fbf6ee".into()),
+                tool_bar: Some("#fffdf9".into()),
             },
             Some("#a75f24"),
         ),
@@ -153,6 +167,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#3fbf7f".into(),
                 accent_hi: "#6cd9a2".into(),
                 danger: "#ff6b6b".into(),
+                title_bar: Some("#0d1815".into()),
+                tool_bar: Some("#13221c".into()),
             },
             Some("#3fbf7f"),
         ),
@@ -172,6 +188,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#d8d8d8".into(),
                 accent_hi: "#ffffff".into(),
                 danger: "#ff5c5c".into(),
+                title_bar: Some("#101010".into()),
+                tool_bar: Some("#181818".into()),
             },
             Some("#d8d8d8"),
         ),
@@ -191,6 +209,8 @@ pub fn builtins() -> Vec<ThemePreset> {
                 accent: "#ffd400".into(),
                 accent_hi: "#ffe95c".into(),
                 danger: "#ff5252".into(),
+                title_bar: Some("#050505".into()),
+                tool_bar: Some("#0d0d0d".into()),
             },
             Some("#ffd400"),
         ),
@@ -281,6 +301,9 @@ fn preset_from_doc(id: String, doc: ThemeDoc, builtin: bool) -> ThemePreset {
         name: doc.name,
         colors: doc.colors.sanitized(),
         capture_outline: doc.capture_outline,
+        background_image: doc
+            .background_image
+            .filter(|name| crate::media::is_safe_name(name)),
         author: doc.author,
         builtin,
     }
@@ -516,6 +539,12 @@ mod tests {
                 &preset.colors.accent,
             ] {
                 assert!(is_hex_color(hex), "{} has {hex}", preset.id);
+            }
+            // Every bundled palette paints both top rows, so a preset never
+            // leaves the title bar or the toolbar without a colour of its own.
+            for row in [&preset.colors.title_bar, &preset.colors.tool_bar] {
+                let hex = row.as_deref().expect("a row colour on every preset");
+                assert!(is_hex_color(hex), "{} has row colour {hex}", preset.id);
             }
             assert!(!preset.name.is_empty());
             if let Some(outline) = &preset.capture_outline {
