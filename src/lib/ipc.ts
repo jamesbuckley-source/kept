@@ -28,6 +28,7 @@ import type {
   StackCopyOutcome,
   StackDropOutcome,
   StackEntry,
+  ThemeColors,
   ThemePreset,
   SplitOutcome,
   Stats,
@@ -223,6 +224,26 @@ export function themeImport(path: string): Promise<ThemeImportResult> {
 /** Deletes an imported theme; bundled presets are refused by the backend. */
 export function themeRemove(id: string): Promise<void> {
   return invoke("theme_remove", { id });
+}
+
+/**
+ * Saves the palette on screen as a theme of its own, under a name the user typed.
+ *
+ * A picture that is only the working slot is copied under the new theme's name by
+ * the backend, so the saved theme keeps its own picture once that slot is reused.
+ */
+export function themeSave(input: {
+  name: string;
+  colors: ThemeColors;
+  captureOutline?: string;
+  backgroundImage?: string;
+}): Promise<ThemePreset> {
+  return invoke<ThemePreset>("theme_save", {
+    name: input.name,
+    colors: input.colors,
+    captureOutline: input.captureOutline ?? null,
+    backgroundImage: input.backgroundImage || null,
+  });
 }
 
 /**

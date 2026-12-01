@@ -455,10 +455,56 @@ pub fn theme_import(
     Ok(crate::themes::ThemeImport { theme, replaced })
 }
 
-/// Deletes an imported theme; bundled presets are refused.
+/// Saves the palette built in the settings window as a theme of its own, under the
+/// name the user typed.
+///
+/// A picture that is somebody's own — the working slot or another theme's copy — is
+/// duplicated under this theme's name, because the slot is overwritten by the next
+/// Choose image… and one theme's removal must not empty another's picture. A
+/// bundled backdrop already has a stable name, so it is referenced as it stands.
 #[tauri::command]
-pub fn theme_remove(app: AppHandle, id: String) -> Result<()> {
-    crate::themes::remove(&themes_dir(&app)?, &id)
+pub fn theme_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    colors: crate::settings::ThemeColors,
+    capture_outline: Option<String>,
+    background_image: Option<String>,
+) -> Result<crate::themes::ThemePreset> {
+    let dir = themes_dir(&app)?;
+    let id = crate::themes::free_id(&dir, &name)?;
+    let media = state.store.media_dir();
+    let background = match background_image.filter(|name| crate::media::is_safe_name(name)) {
+        Some(current) if !crate::backdrops::is_bundled(&current) => {
+            let copy = format!("theme-backdrop-{id}.jpg");
+            match std::fs::copy(media.join(&current), media.join(&copy)) {
+                Ok(_) => Some(copy),
+                Err(e) => {
+                    // The theme is still worth saving; it just has no picture.
+                    log::warn!("saving a theme without its picture: {e}");
+                    None
+                }
+            }
+        }
+        other => other,
+    };
+    crate::themes::save_new(&dir, &id, &name, colors, capture_outline, background)
+}
+
+/// Deletes an imported or saved theme; bundled presets are refused.
+#[tauri::command]
+pub fn theme_remove(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
+    crate::themes::remove(&themes_dir(&app)?, &id)?;
+    // A theme saved from the settings window owns the copy of the picture filed
+    // under its id; the theme going means the picture goes. `id` has been checked
+    // by `remove` above, so it cannot point anywhere else.
+    let _ = std::fs::remove_file(
+        state
+            .store
+            .media_dir()
+            .join(format!("theme-backdrop-{id}.jpg")),
+    );
+    Ok(())
 }
 
 /// Fixed name of the picture painted behind the title bar and toolbar.

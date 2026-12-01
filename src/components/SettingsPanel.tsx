@@ -24,8 +24,10 @@ import {
   detectKeptCraft,
   installKeptCraft,
   keptcraftRelease,
+  mediaUrl,
   themeImport,
   themeRemove,
+  themeSave,
   themeBackground,
   themesList,
   type KeptCraftRelease,
@@ -876,7 +878,7 @@ function ThemeChip({
           onClick={onRemove}
           title={`Remove ${preset.name}`}
           aria-label={`Remove ${preset.name}`}
-          className="px-1 text-[10px] leading-none text-ink-faint transition-colors hover:text-danger"
+          className="flex size-4 shrink-0 items-center justify-center rounded-[3px] pr-0.5 text-[11px] leading-none text-ink-faint transition-colors hover:bg-danger/15 hover:text-danger"
         >
           ×
         </button>
@@ -892,7 +894,8 @@ function ThemeChip({
  * fills in all fourteen colours at once and, when it carries them, the capture
  * overlay colour and a picture for the two top rows. Customize is the way out of
  * the presets, and the colour pickers only appear once a colour is being changed
- * by hand.
+ * by hand. Save theme… files whatever is on screen under a name of its own, and
+ * every theme that is not bundled carries the × that removes it.
  */
 function themeRows(
   theme: Theme,
@@ -900,9 +903,17 @@ function themeRows(
   onChange: (next: Theme) => void,
   onApplyPreset: (preset: ThemePreset) => void,
   onImport: () => void,
+  onStartSave: () => void,
   onChooseImage: () => void,
   onClearImage: () => void,
   onRemovePreset: (preset: ThemePreset) => void,
+  saveDraft: {
+    name: string;
+    onName: (value: string) => void;
+    onSave: () => void;
+    onCancel: () => void;
+  } | null,
+  saving: boolean,
   busy: boolean,
 ): ReactNode {
   const colors = resolveColors(theme);
@@ -953,6 +964,15 @@ function themeRows(
             </button>
             <button
               type="button"
+              onClick={onStartSave}
+              disabled={busy || saving || saveDraft !== null}
+              title="Save these colours, and the picture, as a theme with a name of its own"
+              className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-40"
+            >
+              Save theme…
+            </button>
+            <button
+              type="button"
               onClick={onImport}
               disabled={busy}
               className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-40"
@@ -960,6 +980,40 @@ function themeRows(
               {busy ? "Importing…" : "Import theme…"}
             </button>
           </div>
+          {saveDraft && (
+            <div className="flex items-center gap-1">
+              <input
+                autoFocus
+                value={saveDraft.name}
+                onChange={(event) => saveDraft.onName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") saveDraft.onSave();
+                  if (event.key === "Escape") saveDraft.onCancel();
+                  event.stopPropagation();
+                }}
+                spellCheck={false}
+                placeholder="Theme name"
+                aria-label="Name for the saved theme"
+                className="w-[130px] rounded border border-edge bg-panel-2 px-1.5 py-0.5 text-[10px] text-ink placeholder:text-ink-faint focus:border-accent-dim focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={saveDraft.onSave}
+                disabled={saving || !saveDraft.name.trim()}
+                className="rounded border border-accent-dim bg-accent/20 px-2 py-0.5 text-[10px] text-ink transition-colors hover:bg-accent/30 disabled:opacity-40"
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+              <button
+                type="button"
+                onClick={saveDraft.onCancel}
+                disabled={saving}
+                className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       }
     />,
@@ -969,16 +1023,23 @@ function themeRows(
       hint="One picture spanning the title bar and the toolbar. Kept keeps its own copy, so the original can be moved or deleted."
       control={
         <div className="flex items-center gap-1">
-          <span className="max-w-[120px] truncate text-[10px] text-ink-faint">
-            {theme.backgroundImage ? "Image set" : "No image"}
-          </span>
+          {theme.backgroundImage ? (
+            <img
+              src={mediaUrl(theme.backgroundImage)}
+              alt=""
+              title="The picture behind the two top rows"
+              className="h-5 w-12 shrink-0 rounded-[3px] border border-edge object-cover"
+            />
+          ) : (
+            <span className="text-[10px] text-ink-faint">No image</span>
+          )}
           <button
             type="button"
             onClick={onChooseImage}
             disabled={busy}
             className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-40"
           >
-            Choose image…
+            {theme.backgroundImage ? "Replace…" : "Choose image…"}
           </button>
           {theme.backgroundImage && (
             <button
@@ -986,9 +1047,10 @@ function themeRows(
               onClick={onClearImage}
               disabled={busy}
               title="Remove the background image"
+              aria-label="Remove the background image"
               className="rounded border border-edge bg-panel-2 px-2 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-danger disabled:opacity-40"
             >
-              Clear
+              Remove
             </button>
           )}
         </div>
@@ -1114,6 +1176,9 @@ export function SettingsPanel({
   const [presets, setPresets] = useState<ThemePreset[]>([]);
   const [themeBusy, setThemeBusy] = useState(false);
   const [themeError, setThemeError] = useState<string | null>(null);
+  /** The name being typed for a theme about to be saved; null when not naming one. */
+  const [themeName, setThemeName] = useState<string | null>(null);
+  const [themeSaving, setThemeSaving] = useState(false);
   // Decided on blur, not on every keystroke: half-typed commands are not saved.
   const [editorDraft, setEditorDraft] = useState(settings?.imageEditor ?? "");
   // Empty on mount, so every section starts collapsed each time settings opens.
@@ -1285,6 +1350,51 @@ export function SettingsPanel({
       .catch((e) => setThemeError(errorMessage(e)));
   };
 
+  /**
+   * Opens the name field for saving what is on screen as a theme of its own.
+   *
+   * The field starts on a name derived from the palette in use, because saving
+   * "Midnight with two colours changed" is usually one press, not a naming task.
+   */
+  const startSavingTheme = () => {
+    setThemeError(null);
+    if (!settings) return;
+    const applied = presets.find((preset) => preset.id === settings.theme.id);
+    setThemeName(applied ? `${applied.name} copy` : "My theme");
+  };
+
+  /**
+   * Saves the colours on screen under the typed name and switches to the result.
+   *
+   * The resolved palette is sent rather than the stored one, so a Dark or Light
+   * mode — which keeps no colours in the settings file — still saves the fourteen
+   * it is painted with. The picture goes with it; the backend keeps a copy, so a
+   * later Choose image… does not change the theme that was saved.
+   */
+  const saveThemeAsNew = async () => {
+    if (!settings || themeName === null) return;
+    const name = themeName.trim();
+    if (!name) return;
+    setThemeSaving(true);
+    setThemeError(null);
+    try {
+      const saved = await themeSave({
+        name,
+        colors: resolveColors(settings.theme),
+        captureOutline: settings.captureOutline,
+        backgroundImage: settings.theme.backgroundImage || undefined,
+      });
+      setThemeName(null);
+      refreshPresets();
+      // Applied straight away: the new chip is where the theme is seen and removed.
+      applyPreset(saved);
+    } catch (e) {
+      setThemeError(errorMessage(e));
+    } finally {
+      setThemeSaving(false);
+    }
+  };
+
   const removeTheme = (preset: ThemePreset) => {
     setThemeError(null);
     void themeRemove(preset.id)
@@ -1292,8 +1402,18 @@ export function SettingsPanel({
         // A removed preset that is still applied would leave the interface on a
         // palette nothing can describe, so it becomes custom with the same colours.
         if (settings?.theme.id === preset.id) {
+          // The theme's own copy of the picture went with it, so a picture that was
+          // only there because of it is cleared rather than pointed at a missing file.
+          const lostPicture =
+            !!preset.backgroundImage &&
+            preset.backgroundImage === settings.theme.backgroundImage;
           void onPatch({
-            theme: { ...settings.theme, mode: "custom", id: "" },
+            theme: {
+              ...settings.theme,
+              mode: "custom",
+              id: "",
+              backgroundImage: lostPicture ? "" : settings.theme.backgroundImage,
+            },
           });
         }
         refreshPresets();
@@ -1829,9 +1949,19 @@ export function SettingsPanel({
             (next) => void onPatch({ theme: next }),
             applyPreset,
             () => void importTheme(),
+            startSavingTheme,
             () => void chooseTopImage(),
             clearTopImage,
             removeTheme,
+            themeName === null
+              ? null
+              : {
+                  name: themeName,
+                  onName: setThemeName,
+                  onSave: () => void saveThemeAsNew(),
+                  onCancel: () => setThemeName(null),
+                },
+            themeSaving,
             themeBusy,
           )}
           {themeError && (

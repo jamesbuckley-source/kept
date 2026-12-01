@@ -68,6 +68,14 @@ pub fn name(preset: &str) -> Option<&'static str> {
         .map(|backdrop| backdrop.name)
 }
 
+/// Whether `name` is one of the pictures that ships in the binary.
+///
+/// Those are restored on every start, so a theme may point at one as it stands.
+/// Any other picture is somebody's own copy, which a theme has to own outright.
+pub fn is_bundled(name: &str) -> bool {
+    ALL.iter().any(|backdrop| backdrop.name == name)
+}
+
 /// Writes every picture the media folder is missing, or holds in an older version.
 ///
 /// Returns how many files were written, which is nothing on the usual start. A size

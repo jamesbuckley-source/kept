@@ -263,6 +263,7 @@ pub fn run() {
             commands::install_keptcraft,
             commands::themes_list,
             commands::theme_import,
+            commands::theme_save,
             commands::theme_remove,
             commands::theme_background,
             commands::clip_notes,

@@ -44,18 +44,18 @@ pub struct ThemePreset {
 }
 
 /// What a theme file holds.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThemeDoc {
     name: String,
     colors: ThemeColors,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     capture_outline: Option<String>,
     /// A media file name, so a file shared between machines can only point at
     /// something this app already stores.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     background_image: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     author: Option<String>,
 }
 
@@ -275,6 +275,56 @@ pub fn import(dir: &Path, source: &Path) -> Result<(ThemePreset, bool)> {
     let replaced = dir.join(format!("{id}.json")).exists();
     save(dir, &id, &json)?;
     Ok((preset_from_doc(id, doc, false), replaced))
+}
+
+/// An id for a theme being saved under `name` the way an import picks one, so a
+/// theme saved from the settings window sits beside imported ones.
+pub fn free_id(dir: &Path, name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::msg("a theme needs a name"));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(AppError::msg(format!(
+            "that name is longer than {MAX_NAME_CHARS} characters"
+        )));
+    }
+    Ok(unique_id(dir, name))
+}
+
+/// Writes the palette built in the settings window as a theme of its own.
+///
+/// It is the same file an import writes, so a theme saved here is listed, applied,
+/// removed and shared exactly like an imported one. `id` comes from [`free_id`],
+/// and any picture has already been copied under a name this theme owns.
+pub fn save_new(
+    dir: &Path,
+    id: &str,
+    name: &str,
+    colors: ThemeColors,
+    capture_outline: Option<String>,
+    background_image: Option<String>,
+) -> Result<ThemePreset> {
+    if !is_plain_id(id) {
+        return Err(AppError::msg("that is not a theme Kept knows about"));
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::msg("a theme needs a name"));
+    }
+    let doc = ThemeDoc {
+        name: name.to_string(),
+        colors: colors.sanitized(),
+        // A colour that cannot be drawn would make the file unreadable the next
+        // time the list is read, so it is dropped rather than written.
+        capture_outline: capture_outline.filter(|outline| is_hex_color(outline)),
+        background_image: background_image.filter(|name| crate::media::is_safe_name(name)),
+        author: None,
+    };
+    let json = serde_json::to_string_pretty(&doc)
+        .map_err(|e| AppError::msg(format!("could not write that theme: {e}")))?;
+    save(dir, id, &json)?;
+    Ok(preset_from_doc(id.to_string(), doc, false))
 }
 
 /// Deletes an imported theme. Bundled ones cannot be deleted.
@@ -644,6 +694,77 @@ mod tests {
         assert_eq!(first.id, "twice");
         assert_eq!(second.id, "twice-2");
         assert_eq!(list(&dir).iter().filter(|entry| entry.name == "Twice").count(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_palette_is_saved_under_the_name_it_is_given() {
+        let dir = temp_dir();
+        let id = free_id(&dir, "Blue Nights").expect("an id");
+        assert_eq!(id, "blue-nights");
+        let saved = save_new(
+            &dir,
+            &id,
+            "Blue Nights",
+            ThemeColors::dark(),
+            Some("#3366ff".into()),
+            Some("theme-backdrop-blue-nights.jpg".into()),
+        )
+        .expect("saved");
+        assert!(!saved.builtin);
+        assert_eq!(saved.name, "Blue Nights");
+        assert_eq!(saved.capture_outline.as_deref(), Some("#3366ff"));
+
+        // Saved the same way an import is stored, so it lists and reads back whole.
+        let listed = list(&dir);
+        let found = listed
+            .iter()
+            .find(|preset| preset.id == "blue-nights")
+            .expect("listed");
+        assert_eq!(found.colors, ThemeColors::dark());
+        assert_eq!(found.background_image, saved.background_image);
+
+        // The same name again is a second theme, not an overwrite.
+        let second = free_id(&dir, "Blue Nights").expect("another id");
+        assert_eq!(second, "blue-nights-2");
+        save_new(&dir, &second, "Blue Nights", ThemeColors::light(), None, None).expect("saved");
+        assert_eq!(list(&dir).iter().filter(|entry| entry.name == "Blue Nights").count(), 2);
+
+        // And a name a bundled palette uses cannot shadow it.
+        assert_eq!(free_id(&dir, "Midnight").unwrap(), "midnight-custom");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_saved_theme_drops_what_would_not_be_readable() {
+        let dir = temp_dir();
+        let id = free_id(&dir, "Half Written").unwrap();
+        save_new(
+            &dir,
+            &id,
+            "Half Written",
+            ThemeColors::dark(),
+            Some("not-a-colour".into()),
+            Some("../../secrets.png".into()),
+        )
+        .expect("saved");
+        let listed = list(&dir);
+        let found = listed
+            .iter()
+            .find(|preset| preset.id == "half-written")
+            .expect("listed");
+        assert_eq!(found.capture_outline, None);
+        assert_eq!(found.background_image, None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_saved_theme_needs_a_name() {
+        let dir = temp_dir();
+        assert!(free_id(&dir, "   ").is_err());
+        assert!(free_id(&dir, &"x".repeat(MAX_NAME_CHARS + 1)).is_err());
+        assert!(save_new(&dir, "nameless", "   ", ThemeColors::dark(), None, None).is_err());
+        assert!(list(&dir).iter().all(|preset| preset.builtin));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -23,7 +23,13 @@ The two-way light/dark switch is now a theme system, all of it in
   region border, window highlight and size chip draw with; it lands in the outline
   setting, so it can still be changed afterwards.
 - **Customize** is one press away underneath, and opens the picker for every
-  colour - the same tokens as before, just no longer a separate mode to find.
+  colour - the same tokens as before, just no longer a separate mode to find. The
+  picture is shown as a thumbnail on the same page, so what the two top rows are
+  wearing is visible before it is cleared, and *Remove* takes it off.
+- **Save theme** gives the palette you built a name of its own and keeps it in the
+  row beside the bundled ones, picture and all - the picture is copied under that
+  theme's name, so picking a different one later does not change what was saved.
+  Every theme you saved or imported carries an × on its chip that removes it.
 - **Import theme** takes a `.zip` holding a `theme.json` (or a bare `theme.json`)
   and adds it to the row. Every colour in the file must be present and a real hex
   value, and the importer reads that one file and nothing else, so a theme cannot

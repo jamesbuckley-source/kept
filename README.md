@@ -538,7 +538,12 @@ palette — diagonal rings for Dark, a dotted field with overlapping discs for L
 two bands for Midnight, chevrons for Slate, sun arcs for Sandstone, leaves for Forest, pinstripes
 for Mono and bold yellow rings for High contrast — so choosing a palette gives the whole look at
 once. Those ship inside the binary and are copied into the media folder on start, so an installed
-build, a dev run and a portable copy all have them without anything to package. **Import theme…** reads a
+build, a dev run and a portable copy all have them without anything to package. **Save theme…** files
+whatever is on screen — the fourteen colours, the capture outline and the picture — under a name you
+type, and switches to it as a theme of its own; the picture is copied under that theme's name, so
+replacing the working picture later does not change what was saved. Every theme that is not bundled
+carries an × on its chip, which removes it along with the copy of the picture it owns.
+**Import theme…** reads a
 `.zip` holding a `theme.json` (or a bare `theme.json`) and refuses anything incomplete: every colour
 must be present and a real hex value, the name must be there, and the archive is only ever read for
 that one file, never extracted. Imported themes are stored as one file each under the app data

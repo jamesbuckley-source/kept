@@ -2,7 +2,7 @@
   "format": "copypaste-feature-tracker",
   "version": 1,
   "title": "Kept features",
-  "updatedAt": "2026-12-01T03:49:05.676Z",
+  "updatedAt": "2026-12-01T13:28:18.258Z",
   "features": [
     {
       "id": "copy-label-appears-too-late",
@@ -4315,6 +4315,22 @@
         "src-tauri/assets/backdrops"
       ],
       "updatedAt": "2026-12-01T03:49:05.676Z",
+      "shippedIn": "next"
+    },
+    {
+      "id": "save-custom-themes-and-manage-their-picture",
+      "title": "Save a customized theme by name and remove custom themes",
+      "area": "Interface",
+      "status": "shipped",
+      "summary": "Customize now shows the picture the theme is wearing as a thumbnail, with Remove beside it, so the two top rows can be seen before being cleared. Save theme… files the fourteen colours, the capture outline and the picture under a name the user types, and switches to the result: the backend copies the picture to theme-backdrop-<id>.jpg so the saved theme keeps it when the working slot is reused. Every theme that is not bundled — saved or imported — carries a visible × on its chip; removing the applied theme moves back to Custom with its colours, dropping the picture only when the removed theme owned it.",
+      "owner": "",
+      "references": [
+        "src/components/SettingsPanel.tsx",
+        "src/lib/ipc.ts",
+        "src-tauri/src/themes.rs",
+        "src-tauri/src/commands.rs"
+      ],
+      "updatedAt": "2026-12-01T13:28:18.258Z",
       "shippedIn": "next"
     }
   ]
