@@ -10,6 +10,7 @@
 
 mod animated;
 mod autocomplete;
+mod backdrops;
 mod capture;
 mod clipboard;
 mod color;
@@ -342,6 +343,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let store = Arc::new(Store::open(&data_dir)?);
+    // The pictures behind the two top rows ship in the binary; the media folder has
+    // to hold them before a preset that names one can draw it.
+    match backdrops::install(store.media_dir()) {
+        Ok(0) => {}
+        Ok(count) => log::info!("stored {count} bundled theme picture(s)"),
+        Err(e) => log::warn!("could not store the bundled theme pictures: {e}"),
+    }
     // A move completed on the previous run: the old copy is no longer in use.
     storage::cleanup_previous(&default_dir, store.data_dir());
 

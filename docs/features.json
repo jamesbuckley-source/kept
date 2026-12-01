@@ -2,7 +2,7 @@
   "format": "copypaste-feature-tracker",
   "version": 1,
   "title": "Kept features",
-  "updatedAt": "2026-12-01T01:58:12.418Z",
+  "updatedAt": "2026-12-01T03:49:05.676Z",
   "features": [
     {
       "id": "copy-label-appears-too-late",
@@ -4299,6 +4299,22 @@
         "src/App.tsx"
       ],
       "updatedAt": "2026-12-01T02:55:00.000Z",
+      "shippedIn": "next"
+    },
+    {
+      "id": "bundled-geometric-backdrops-for-the-default-themes",
+      "title": "Bundled geometric backdrops for the default themes",
+      "area": "Interface",
+      "status": "shipped",
+      "summary": "Every palette Kept ships with now carries a geometric picture behind the title bar and toolbar, drawn from that palette's own colours so the two rows stay legible: rings and a diagonal band for Dark, a dotted field with overlapping discs for Light, stars between bands for Midnight, chevrons for Slate, sun arcs for Sandstone, leaves for Forest, pinstripes for Mono and bold rings for High contrast. The JPEGs ship inside the binary and setup copies them into the media folder, so dev runs, installs and portable copies all have them; any picture can still be replaced or cleared from Top background image.",
+      "owner": "",
+      "references": [
+        "src-tauri/src/backdrops.rs",
+        "src-tauri/src/themes.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/assets/backdrops"
+      ],
+      "updatedAt": "2026-12-01T03:49:05.676Z",
       "shippedIn": "next"
     }
   ]

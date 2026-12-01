@@ -14,6 +14,11 @@ The two-way light/dark switch is now a theme system, all of it in
   spans the title bar and the toolbar, cropped to fill. Kept stores its own copy in
   the media folder, so the file you picked can be moved or deleted afterwards, and
   the two rows keep their colours as a tint over the picture.
+- **A picture that comes with every palette.** Each of the eight themes now carries
+  its own geometric backdrop, drawn from that theme's own colours — so picking a
+  palette sets the picture too, and there is nothing to choose before the window
+  looks finished. They are built into the app and land in the media folder on start,
+  and any of them can still be replaced or cleared from *Top background image*.
 - **The capture overlays follow the theme.** A palette can carry the colour the
   region border, window highlight and size chip draw with; it lands in the outline
   setting, so it can still be changed afterwards.

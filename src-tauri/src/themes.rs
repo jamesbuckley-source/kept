@@ -78,7 +78,7 @@ pub fn builtins() -> Vec<ThemePreset> {
         name: name.to_string(),
         colors,
         capture_outline: outline.map(str::to_string),
-        background_image: None,
+        background_image: crate::backdrops::name(id).map(str::to_string),
         author: None,
         builtin: true,
     };

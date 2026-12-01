@@ -533,7 +533,12 @@ the rows at the top of the window: **Title bar** and **Toolbar** paint the heade
 tools row under it, so the two can be told apart or made to match. **Top background image** puts one
 picture behind both rows, cropped to fill; Kept re-encodes it into its own media folder, so the
 chosen file can be moved or deleted afterwards, and the rows take on their colours as a tint over
-it rather than covering it. **Import theme…** reads a
+it rather than covering it. Each bundled preset carries a picture of its own, drawn from its own
+palette — diagonal rings for Dark, a dotted field with overlapping discs for Light, stars between
+two bands for Midnight, chevrons for Slate, sun arcs for Sandstone, leaves for Forest, pinstripes
+for Mono and bold yellow rings for High contrast — so choosing a palette gives the whole look at
+once. Those ship inside the binary and are copied into the media folder on start, so an installed
+build, a dev run and a portable copy all have them without anything to package. **Import theme…** reads a
 `.zip` holding a `theme.json` (or a bare `theme.json`) and refuses anything incomplete: every colour
 must be present and a real hex value, the name must be there, and the archive is only ever read for
 that one file, never extracted. Imported themes are stored as one file each under the app data
