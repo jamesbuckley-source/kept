@@ -4299,7 +4299,7 @@
         "src/App.tsx"
       ],
       "updatedAt": "2026-12-01T02:55:00.000Z",
-      "shippedIn": "next"
+      "shippedIn": "1.3.2"
     },
     {
       "id": "bundled-geometric-backdrops-for-the-default-themes",
@@ -4315,7 +4315,7 @@
         "src-tauri/assets/backdrops"
       ],
       "updatedAt": "2026-12-01T03:49:05.676Z",
-      "shippedIn": "next"
+      "shippedIn": "1.3.2"
     },
     {
       "id": "save-custom-themes-and-manage-their-picture",
@@ -4331,7 +4331,7 @@
         "src-tauri/src/commands.rs"
       ],
       "updatedAt": "2026-12-01T13:28:18.258Z",
-      "shippedIn": "next"
+      "shippedIn": "1.3.2"
     }
   ]
 }
