@@ -1,9 +1,10 @@
 //! The countdown shown before a delayed screenshot is taken.
 //!
-//! It runs *after* the area has been chosen and *before* the pixels are read, so a
+//! It runs over a live desktop and the screen freezes the moment it ends, so a
 //! delay can be used to open a menu, hover a tooltip or move a window and still
-//! catch the result. The desktop stays usable throughout: the countdown is one
-//! small window in the corner, not an overlay over the screen.
+//! catch the result: once the countdown is over, nothing on screen can move under
+//! the overlay that follows. The desktop stays usable throughout: the countdown is
+//! one small window in the corner, not an overlay over the screen.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

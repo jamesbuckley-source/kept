@@ -7,6 +7,13 @@
 //! so the ordinary store path supplies thumbnails, de-duplication, OCR scheduling
 //! and the history event without a capture-specific copy of any of it.
 //!
+//! A capture also freezes the desktop. The countdown is the last moment anything
+//! can move — it is the time to open a menu or hover a tooltip — and the frame it
+//! ends on is handed to DWM as a layered window's own surface, which the dimmer and
+//! the highlight then work over. The screen the user aims at is therefore the screen
+//! that gets stored, down to the last pixel, whatever the windows underneath do
+//! afterwards.
+//!
 //! The pure geometry and buffer helpers are kept apart from the FFI so the
 //! clamping and filtering rules can be tested like the picker's colour helpers.
 
@@ -478,6 +485,22 @@ pub fn crop(
     Some((selected_width as u32, selected_height as u32, out))
 }
 
+/// The part of a frozen frame, laid out at `bounds`, that a screen rectangle covers.
+///
+/// The frame is a copy of the whole virtual screen, so the rectangle the user chose
+/// is in screen coordinates while the pixels are indexed from the frame's own
+/// top-left, which is negative when a monitor sits left of the primary one. Kept
+/// apart from the window so the arithmetic can be tested without a desktop.
+fn crop_frozen(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    bounds: Rect,
+    rect: Rect,
+) -> Option<(u32, u32, Vec<u8>)> {
+    crop(rgba, width, height, visible_inset(bounds, rect))
+}
+
 /// Windows' 32-bit DIBs are BGRA with an alpha byte that `PrintWindow` and
 /// `BitBlt` usually leave at zero; the stored image needs opaque RGBA.
 pub fn bgra_to_rgba(pixels: &[u8]) -> Vec<u8> {
@@ -496,8 +519,11 @@ pub fn looks_blank(rgba: &[u8]) -> bool {
         .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
 }
 
-/// Hides the app, lets the user drag a rectangle over the virtual screen and
-/// returns it as an image.
+/// Hides the app, lets the user drag a rectangle over a frozen screen and returns
+/// it as an image.
+///
+/// The countdown, when one is set, runs first and the screen freezes when it ends,
+/// so the rectangle is framed over the very pixels that will be stored.
 ///
 /// `Ok(None)` means the capture was cancelled or timed out, which is not an error.
 #[cfg(windows)]
@@ -537,8 +563,11 @@ pub fn capture_previous(app: &AppHandle, delay: u32) -> Result<Option<ClipConten
     result
 }
 
-/// Hides the app, highlights the window under the cursor and captures the one
-/// that is clicked.
+/// Hides the app, freezes the screen, highlights the window under the cursor and
+/// captures the one that is clicked.
+///
+/// The countdown, when one is set, runs first: the window is chosen afterwards, over
+/// the still frame the countdown ended on.
 #[cfg(windows)]
 pub fn capture_window(app: &AppHandle, delay: u32) -> Result<Option<ClipContent>> {
     let _busy = Busy::acquire()?;
@@ -1341,18 +1370,19 @@ fn ink_on(color: u32) -> u32 {
 #[cfg(windows)]
 fn region_flow(app: &AppHandle, delay: u32) -> Result<Option<ClipContent>> {
     std::thread::sleep(HIDE_DELAY);
-    // The crosshair goes up before the snapshot: reading the screen can take a
+    // The countdown is the last moment the desktop is live: it is time to open a
+    // menu, hover a tooltip or drag a window into place. The screen freezes the
+    // instant it ends, so what the user frames from then on is what is stored.
+    if !crate::countdown::run(app, delay) {
+        return Ok(None);
+    }
+    // The crosshair goes up before the freeze: reading the screen can take a
     // moment on a large desktop, and the cursor should already say what is coming.
     let _cursor = PickerCursor::install();
     let bounds = virtual_bounds();
-    // Freeze the pixels before the overlay exists, so the stored image is exactly
-    // what the user aimed at and can never contain the overlay itself. With a delay
-    // the picture is taken later anyway, so the freeze is skipped and the area is
-    // read again once the countdown has run out.
-    let frozen = match delay {
-        0 => Some(screen_pixels(bounds)?),
-        _ => None,
-    };
+    // Every pixel comes out of the frozen frame, so the dimmer, the frame and the
+    // size chip drawn over it can never end up in the picture.
+    let frozen = FrozenScreen::show(bounds)?;
     let overlay = Dimmer::show(bounds)
         .ok_or_else(|| AppError::msg("could not open the capture overlay"))?;
 
@@ -1381,16 +1411,8 @@ fn region_flow(app: &AppHandle, delay: u32) -> Result<Option<ClipContent>> {
         bounds.left + rect.right,
         bounds.top + rect.bottom,
     );
-    let Some((snapshot_width, snapshot_height, snapshot)) = frozen else {
-        // The area is chosen, so the desktop is the user's again: the countdown runs
-        // over a live screen and the picture is of whatever it looks like at the end.
-        let captured = delayed_pixels(app, delay, screen_rect)?;
-        if captured.is_some() {
-            remember_area(screen_rect);
-        }
-        return Ok(captured);
-    };
-    let (width, height, rgba) = crop(&snapshot, snapshot_width, snapshot_height, rect)
+    let (width, height, rgba) = frozen
+        .crop(screen_rect)
         .ok_or_else(|| AppError::msg("the selection does not fit the screen"))?;
     remember_area(screen_rect);
     Ok(Some(ClipContent::Image {
@@ -1441,17 +1463,38 @@ fn remember_area(rect: Rect) {
 
 #[cfg(windows)]
 fn window_flow(app: &AppHandle, delay: u32) -> Result<Option<ClipContent>> {
-    let Some(target) = pick_window()? else {
-        return Ok(None);
-    };
-    // Between the choice and the picture, which is where a delay is useful: open a
-    // menu, hover something, move the window.
+    std::thread::sleep(HIDE_DELAY);
+    // The countdown is the last moment the desktop is live: it is time to open a
+    // menu in the window, hover something or move it. The screen freezes the
+    // instant it ends, and the picker then works over that still frame.
     if !crate::countdown::run(app, delay) {
         return Ok(None);
     }
-    let captured = capture_window_pixels(&target)?;
+    let bounds = virtual_bounds();
+    let frozen = FrozenScreen::show(bounds)?;
+    let Some(mut target) = pick_window_loop()? else {
+        return Ok(None);
+    };
+    // Narrow the window to its content once, after the choice is made: asking a
+    // browser for its document on every mouse move would make highlighting lag.
+    target.content = content_rect_for(target.hwnd, target.rect);
+    // The part a click took, as the frozen frame holds it. Cropping the very pixels
+    // the user was looking at is what makes the picture and the screen agree, down
+    // to a menu that was opened during the countdown.
+    let area = target.capture.intersect(bounds);
+    let captured = match area.and_then(|area| frozen.crop(area)) {
+        Some((width, height, rgba)) => ClipContent::Image {
+            width,
+            height,
+            rgba,
+        },
+        // Nothing of the window is in the frozen frame — it sits entirely off the
+        // screen — so the window is rendered on its own instead, which is the one
+        // case a crop of the screen cannot answer.
+        None => capture_window_pixels(&target)?,
+    };
     // The part a click takes, which is what the screen would have shown too.
-    remember_area(target.capture.intersect(virtual_bounds()).unwrap_or(target.capture));
+    remember_area(area.unwrap_or(target.capture));
     Ok(Some(captured))
 }
 
@@ -1548,10 +1591,24 @@ pub fn fixed_drag_end(start: (i32, i32), end: (i32, i32), fixed: Option<(i32, i3
     }
 }
 /// Runs the picker overlay until a window is clicked, and hands back what was
-/// chosen. Shared by the window capture and the scrolling capture.
+/// chosen. Shared by the scrolling capture and the recorder's window choice.
 #[cfg(windows)]
 fn pick_window() -> Result<Option<Target>> {
     std::thread::sleep(HIDE_DELAY);
+    let target = pick_window_loop()?;
+    // Narrow the window to its content once, after the choice is made: asking a
+    // browser for its document on every mouse move would make highlighting lag.
+    Ok(target.map(|mut target| {
+        target.content = content_rect_for(target.hwnd, target.rect);
+        target
+    }))
+}
+
+/// The picker loop on its own: no hiding and no narrowing, just the highlight that
+/// follows the pointer and the click that chooses. The window capture calls it over
+/// a frozen frame, so the caller owns both the wait before it and the work after.
+#[cfg(windows)]
+fn pick_window_loop() -> Result<Option<Target>> {
     // A hand, not the sampling crosshair: the user is choosing a window.
     let _cursor = PickerCursor::install_hand();
     let mut highlight = Highlight::show()
@@ -1581,13 +1638,7 @@ fn pick_window() -> Result<Option<Target>> {
     };
     drop(blocker);
     drop(highlight);
-
-    // Narrow the window to its content once, after the choice is made: asking a
-    // browser for its document on every mouse move would make highlighting lag.
-    Ok(target.map(|mut target| {
-        target.content = content_rect_for(target.hwnd, target.rect);
-        target
-    }))
+    Ok(target)
 }
 
 /// Picks a window, scrolls it a page at a time, and stitches the frames into one
@@ -2532,6 +2583,281 @@ fn frame_window() -> Option<win32::HWND> {
     (handle != 0).then_some(win32::HWND(handle as *mut c_void))
 }
 
+/// The picture the frozen backdrop shows, and the handles that would leak with it.
+///
+/// The bitmap is handed to DWM once, through `UpdateLayeredWindow`, so the window
+/// never paints: what the desktop underneath does afterwards — a video, the Start
+/// menu — cannot invalidate the frame or show through it. Handles are kept as
+/// integers because a `Mutex` shared with every command has to be `Send`, which an
+/// `HDC` is not.
+#[cfg(windows)]
+struct FrozenSurface {
+    /// The memory DC the frozen bitmap is selected into.
+    dc: isize,
+    /// The bitmap itself, and the one the DC held before it, so both can go.
+    bitmap: isize,
+    previous: isize,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(windows)]
+impl FrozenSurface {
+    /// Hands the picture to DWM as the window's own surface.
+    ///
+    /// A layered window is composited from what this call was given rather than
+    /// from `WM_PAINT`, which is what keeps a playing video or an open Start menu
+    /// from flashing through the freeze. `ULW_OPAQUE` takes the DIB as it is, so
+    /// the alpha byte `BitBlt` leaves at zero never has to be rewritten.
+    fn present(&self, hwnd: win32::HWND, bounds: Rect) -> bool {
+        // SAFETY: the DC and the bitmap belong to this surface, and the points and
+        // size are locals that outlive the call.
+        unsafe {
+            let dc = win32::HDC(self.dc as *mut c_void);
+            let destination = win32::POINT {
+                x: bounds.left,
+                y: bounds.top,
+            };
+            let size = win32::SIZE {
+                cx: self.width,
+                cy: self.height,
+            };
+            let source = win32::POINT { x: 0, y: 0 };
+            win32::UpdateLayeredWindow(
+                hwnd,
+                None,
+                Some(&destination),
+                Some(&size),
+                Some(dc),
+                Some(&source),
+                win32::COLORREF(0),
+                None,
+                win32::ULW_OPAQUE,
+            )
+            .is_ok()
+        }
+    }
+}
+
+/// Handle of the backdrop window, so the window picker can tell it apart.
+#[cfg(windows)]
+static FROZEN_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+#[cfg(windows)]
+fn frozen_window() -> Option<win32::HWND> {
+    let handle = FROZEN_WINDOW.load(Ordering::Relaxed);
+    (handle != 0).then_some(win32::HWND(handle as *mut c_void))
+}
+
+/// Gives back the DC and the bitmap [`freeze_surface`] took from the system.
+#[cfg(windows)]
+fn release_surface(surface: &FrozenSurface) {
+    // SAFETY: the handles came from this module and are released exactly once.
+    unsafe {
+        let dc = win32::HDC(surface.dc as *mut c_void);
+        let _ = win32::SelectObject(dc, win32::HGDIOBJ(surface.previous as *mut c_void));
+        let _ = win32::DeleteObject(win32::HGDIOBJ(surface.bitmap as *mut c_void));
+        let _ = win32::DeleteDC(dc);
+    }
+}
+
+/// Reads all of `bounds` off the screen once, into a memory DC that DWM can be
+/// handed and an RGBA copy that a selection can be cropped out of.
+#[cfg(windows)]
+fn freeze_surface(bounds: Rect) -> Result<(FrozenSurface, Vec<u8>)> {
+    let (width, height) = (bounds.width(), bounds.height());
+    let pixels = checked_pixels(width, height)?;
+    // SAFETY: every handle taken here is either given back below or kept in the
+    // returned surface, and each buffer is a local that outlives its call.
+    unsafe {
+        let screen = win32::GetDC(None);
+        if screen.is_invalid() {
+            return Err(AppError::msg("could not read the screen"));
+        }
+        let memory = win32::CreateCompatibleDC(Some(screen));
+        if memory.is_invalid() {
+            win32::ReleaseDC(None, screen);
+            return Err(AppError::msg("could not prepare a capture surface"));
+        }
+
+        let info = win32::BITMAPINFO {
+            bmiHeader: win32::BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<win32::BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height keeps the rows in the order the RGBA buffer wants.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: win32::BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bitmap = match win32::CreateDIBSection(
+            Some(memory),
+            &info,
+            win32::DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
+        ) {
+            Ok(bitmap) => bitmap,
+            Err(e) => {
+                let _ = win32::DeleteDC(memory);
+                win32::ReleaseDC(None, screen);
+                return Err(e.into());
+            }
+        };
+        let previous = win32::SelectObject(memory, bitmap.into());
+        let copied = win32::BitBlt(
+            memory,
+            0,
+            0,
+            width,
+            height,
+            Some(screen),
+            bounds.left,
+            bounds.top,
+            win32::SRCCOPY,
+        )
+        .is_ok();
+        // The screen is only needed for the one read, so it goes back before the
+        // picture is worked on: the desktop is left alone from here on.
+        win32::ReleaseDC(None, screen);
+
+        let surface = FrozenSurface {
+            dc: memory.0 as isize,
+            bitmap: bitmap.0 as isize,
+            previous: previous.0 as isize,
+            width,
+            height,
+        };
+        if !copied || bits.is_null() {
+            release_surface(&surface);
+            return Err(AppError::msg("could not freeze the screen"));
+        }
+        let bytes = std::slice::from_raw_parts(bits as *const u8, pixels * 4);
+        Ok((surface, bgra_to_rgba(bytes)))
+    }
+}
+
+/// The desktop exactly as it was when a capture froze it.
+///
+/// A full-screen backdrop showing the frame the countdown ended on, so nothing
+/// moves while the user aims: a menu stays open, a tooltip stays up, a video holds
+/// its picture. It is a layered window, so DWM composites the still frame it was
+/// given and the live desktop underneath — a playing video, the Start menu — can
+/// neither invalidate it nor flash through it. It is click-through, so the window
+/// picker can still ask what is under the pointer, and every pixel a capture stores
+/// is cropped out of the same buffer it shows.
+#[cfg(windows)]
+struct FrozenScreen {
+    hwnd: win32::HWND,
+    /// Where the picture sits, in screen coordinates.
+    bounds: Rect,
+    width: u32,
+    height: u32,
+    /// The same pixels as the surface, as RGBA, for cropping the choice out.
+    rgba: Vec<u8>,
+    /// The DC and bitmap DWM was given, released with the window.
+    surface: FrozenSurface,
+}
+
+#[cfg(windows)]
+impl FrozenScreen {
+    /// Reads the whole desktop once and shows it as a still frame.
+    fn show(bounds: Rect) -> Result<Self> {
+        let (surface, rgba) = freeze_surface(bounds)?;
+        let (width, height) = (surface.width, surface.height);
+        // SAFETY: every call is on a window created just below, and the surface is
+        // handed to DWM before the window is shown and given back by `drop`.
+        unsafe {
+            register_classes();
+            let module = win32::GetModuleHandleW(None)
+                .map_err(|e| AppError::msg(format!("the capture overlay could not start: {e}")))?;
+            let hwnd = match win32::CreateWindowExW(
+                win32::WS_EX_TOPMOST
+                    | win32::WS_EX_TOOLWINDOW
+                    | win32::WS_EX_NOACTIVATE
+                    // Layered is what makes `WS_EX_TRANSPARENT` mean click-through
+                    // rather than "let the windows underneath paint through me",
+                    // which is what used to flash a video or the Start menu.
+                    | win32::WS_EX_LAYERED
+                    | win32::WS_EX_TRANSPARENT,
+                windows::core::w!("KeptCaptureFrozen"),
+                windows::core::w!("KeptCaptureFrozen"),
+                // Disabled on purpose: `WindowFromPoint` — and with it the
+                // automation lookup the window picker makes — is documented to skip
+                // a disabled window, so the backdrop is a picture and nothing more.
+                win32::WS_POPUP | win32::WS_DISABLED,
+                bounds.left,
+                bounds.top,
+                width,
+                height,
+                None,
+                None,
+                Some(win32::HINSTANCE(module.0)),
+                None,
+            ) {
+                Ok(hwnd) => hwnd,
+                Err(e) => {
+                    release_surface(&surface);
+                    return Err(AppError::msg(format!(
+                        "could not open the capture overlay: {e}"
+                    )));
+                }
+            };
+            // The picture goes to DWM before the window is shown, so the first
+            // frame on screen is already the frozen one.
+            if !surface.present(hwnd, bounds) {
+                release_surface(&surface);
+                let _ = win32::DestroyWindow(hwnd);
+                return Err(AppError::msg("could not show the frozen screen"));
+            }
+            FROZEN_WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+            let _ = win32::ShowWindow(hwnd, win32::SW_SHOWNOACTIVATE);
+            // Showing a topmost window does not guarantee it is above the taskbar,
+            // so raise it explicitly while leaving focus where it is.
+            let _ = win32::SetWindowPos(
+                hwnd,
+                Some(win32::HWND_TOPMOST),
+                bounds.left,
+                bounds.top,
+                width,
+                height,
+                win32::SWP_NOACTIVATE | win32::SWP_SHOWWINDOW,
+            );
+            Ok(Self {
+                hwnd,
+                bounds,
+                width: width as u32,
+                height: height as u32,
+                rgba,
+                surface,
+            })
+        }
+    }
+
+    /// The part of the frozen frame a screen rectangle covers.
+    fn crop(&self, rect: Rect) -> Option<(u32, u32, Vec<u8>)> {
+        crop_frozen(&self.rgba, self.width, self.height, self.bounds, rect)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for FrozenScreen {
+    fn drop(&mut self) {
+        FROZEN_WINDOW.store(0, Ordering::Relaxed);
+        // SAFETY: the window and the surface belong to this struct, and both are
+        // destroyed exactly once, here.
+        unsafe {
+            let _ = win32::DestroyWindow(self.hwnd);
+        }
+        release_surface(&self.surface);
+    }
+}
+
 /// The full-screen dimmer that owns the drag.
 #[cfg(windows)]
 struct Dimmer {
@@ -2581,6 +2907,9 @@ impl Dimmer {
                 win32::WS_EX_TOPMOST
                     | win32::WS_EX_TOOLWINDOW
                     | win32::WS_EX_NOACTIVATE
+                    // Layered, so `WS_EX_TRANSPARENT` is click-through rather than
+                    // legacy sibling transparency over the frozen frame.
+                    | win32::WS_EX_LAYERED
                     | win32::WS_EX_TRANSPARENT,
                 windows::core::w!("KeptCaptureFrame"),
                 windows::core::w!("KeptCaptureFrame"),
@@ -2600,9 +2929,15 @@ impl Dimmer {
                     return None;
                 }
             };
+            let _ = win32::SetLayeredWindowAttributes(
+                frame,
+                win32::COLORREF(0),
+                255,
+                win32::LWA_ALPHA,
+            );
             FRAME.store(frame.0 as isize, Ordering::Relaxed);
 
-            let _ = win32::ShowWindow(hwnd, win32::SW_SHOW);
+            let _ = win32::ShowWindow(hwnd, win32::SW_SHOWNOACTIVATE);
             // Showing a topmost window does not guarantee it is above the taskbar,
             // so raise it explicitly while leaving focus where it is.
             let _ = win32::SetWindowPos(
@@ -2858,6 +3193,10 @@ impl Highlight {
                 win32::WS_EX_TOPMOST
                     | win32::WS_EX_TOOLWINDOW
                     | win32::WS_EX_NOACTIVATE
+                    // Layered is what makes `WS_EX_TRANSPARENT` click-through, so
+                    // `WindowFromPoint` skips the highlight on its own and the
+                    // lookup never has to take its region away.
+                    | win32::WS_EX_LAYERED
                     | win32::WS_EX_TRANSPARENT,
                 windows::core::w!("KeptCaptureHighlight"),
                 windows::core::w!("KeptCaptureHighlight"),
@@ -2872,6 +3211,14 @@ impl Highlight {
                 None,
             )
             .ok()?;
+            // The border is drawn with GDI, so the layer is opaque: the window's
+            // own region is the ring, and everything outside it is not painted.
+            let _ = win32::SetLayeredWindowAttributes(
+                hwnd,
+                win32::COLORREF(0),
+                255,
+                win32::LWA_ALPHA,
+            );
             Some(Self {
                 hwnd,
                 target: None,
@@ -2926,7 +3273,9 @@ impl Highlight {
         unsafe {
             let hit = self.hit_test(win32::POINT { x, y })?;
             let root = win32::GetAncestor(hit, win32::GA_ROOT);
-            if root.is_invalid() || root == self.hwnd {
+            // The frozen backdrop is ours too, but it is click-through: whatever it
+            // shows is what the user means, so it never counts as the window.
+            if root.is_invalid() || root == self.hwnd || Some(root) == frozen_window() {
                 return None;
             }
             if root == win32::GetShellWindow() || root == win32::GetDesktopWindow() {
@@ -2956,35 +3305,15 @@ impl Highlight {
         }
     }
 
-    /// `WindowFromPoint` may return the highlight itself; giving it an empty
-    /// region removes it from that one lookup without flickering the border.
+    /// `WindowFromPoint` skips the highlight and the frozen backdrop on its own —
+    /// both are layered and click-through — so the lookup is a single call and no
+    /// window's region is ever touched. Toggling a full-screen window's region many
+    /// times a second is what used to flash a playing video or the Start menu
+    /// through the freeze.
     fn hit_test(&self, point: win32::POINT) -> Option<win32::HWND> {
         unsafe {
             let hit = win32::WindowFromPoint(point);
-            if hit != self.hwnd {
-                return (!hit.is_invalid()).then_some(hit);
-            }
-            let empty = win32::CreateRectRgn(0, 0, 0, 0);
-            let _ = win32::SetWindowRgn(self.hwnd, Some(empty), false);
-            let under = win32::WindowFromPoint(point);
-            self.restore_region();
-            (!under.is_invalid() && under != self.hwnd).then_some(under)
-        }
-    }
-
-    fn restore_region(&self) {
-        unsafe {
-            let mut client = win32::RECT::default();
-            if win32::GetClientRect(self.hwnd, &mut client).is_err() {
-                return;
-            }
-            let (width, height) = (client.right, client.bottom);
-            if width <= 0 || height <= 0 {
-                return;
-            }
-            let label = highlight_label().clone();
-            let region = highlight_region((width, height), &label);
-            let _ = win32::SetWindowRgn(self.hwnd, Some(region), false);
+            (!hit.is_invalid() && hit != self.hwnd && Some(hit) != frozen_window()).then_some(hit)
         }
     }
 
@@ -3449,6 +3778,10 @@ fn register_classes() {
             Some(win32::dimmer_proc),
         ));
         let _ = win32::RegisterClassW(&class(
+            windows::core::w!("KeptCaptureFrozen"),
+            Some(win32::frozen_proc),
+        ));
+        let _ = win32::RegisterClassW(&class(
             windows::core::w!("KeptCaptureFrame"),
             Some(win32::frame_proc),
         ));
@@ -3541,15 +3874,16 @@ mod win32 {
     use std::sync::atomic::Ordering;
 
     pub use windows::Win32::Foundation::{
-        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
     };
     pub use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
     pub use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, ClientToScreen, CombineRgn,
         CreateCompatibleDC, CreateDIBSection, CreateRectRgn, CreateSolidBrush, DEFAULT_GUI_FONT,
         DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
-        EndPaint, FillRect, GetDC, GetMonitorInfoW, GetStockObject, HDC, HRGN, InvalidateRect,
-        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, PAINTSTRUCT, RGN_DIFF, RGN_OR,
+        EndPaint, FillRect, GetDC, GetMonitorInfoW, GetStockObject, HDC, HGDIOBJ, HRGN,
+        InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, PAINTSTRUCT,
+        RGN_DIFF, RGN_OR,
         ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
         TextOutW, UpdateWindow,
     };
@@ -3564,12 +3898,13 @@ mod win32 {
         IsWindowVisible, LoadCursorW, LWA_ALPHA, PW_RENDERFULLCONTENT, RegisterClassW,
         SM_CXVIRTUALSCREEN, SM_CXSCREEN, SM_CYVIRTUALSCREEN, SM_CYSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, SW_HIDE,
-        SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetCursorPos,
+        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetCursorPos,
         SetLayeredWindowAttributes, SetWindowDisplayAffinity,
-        SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WNDCLASSW, WNDPROC, WM_ERASEBKGND,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-        WindowFromPoint,
+        SetWindowPos, ShowWindow, ULW_OPAQUE, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+        WNDCLASSW, WNDPROC, WM_ERASEBKGND,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WS_DISABLED,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_POPUP, WindowFromPoint,
     };
 
     /// Pins the crosshair to the overlay itself.
@@ -3582,6 +3917,27 @@ mod win32 {
     unsafe fn show_crosshair() {
         if let Ok(cross) = unsafe { LoadCursorW(None, IDC_CROSS) } {
             unsafe { SetCursor(Some(cross)) };
+        }
+    }
+
+    /// The frozen backdrop is a layered window whose picture DWM already holds, so
+    /// it never paints: there is nothing to draw and nothing to erase.
+    pub unsafe extern "system" fn frozen_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_PAINT => {
+                // Validated so the queue does not spin on an unhandled paint.
+                let mut paint = PAINTSTRUCT::default();
+                let _ = unsafe { BeginPaint(hwnd, &mut paint) };
+                let _ = unsafe { EndPaint(hwnd, &paint) };
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
     }
 
@@ -4218,6 +4574,36 @@ mod tests {
         assert_eq!(crop(&pixels, 3, 2, Rect::new(0, 0, 0, 0)), None);
         // A short buffer cannot satisfy the declared dimensions.
         assert_eq!(crop(&pixels[..8], 3, 2, Rect::new(0, 0, 1, 1)), None);
+    }
+
+    #[test]
+    fn a_frozen_frame_is_cropped_at_screen_coordinates() {
+        // A 4 × 3 frame whose top-left is at (100, 50), as the virtual screen can be
+        // when a monitor sits left of or above the primary one. Each pixel is tagged
+        // with the number it would have if the frame ran from the origin.
+        let bounds = Rect::new(100, 50, 104, 53);
+        let pixels: Vec<u8> = (0..4 * 3u8).flat_map(|n| [n, 0, 0, 255]).collect();
+        let (width, height, rgba) =
+            crop_frozen(&pixels, 4, 3, bounds, Rect::new(101, 51, 103, 53)).unwrap();
+        assert_eq!((width, height), (2, 2));
+        // The bottom-right 2 × 2 of the frame, in row order.
+        assert_eq!(
+            rgba,
+            vec![5, 0, 0, 255, 6, 0, 0, 255, 9, 0, 0, 255, 10, 0, 0, 255]
+        );
+    }
+
+    #[test]
+    fn a_rectangle_outside_the_frozen_frame_has_nothing_to_crop() {
+        // A window that sits entirely off the screen is the one case a capture of
+        // the screen cannot answer, and the caller falls back to rendering it.
+        let pixels = vec![0u8; 4 * 3 * 4];
+        let bounds = Rect::new(0, 0, 4, 3);
+        assert_eq!(crop_frozen(&pixels, 4, 3, bounds, Rect::new(10, 10, 20, 20)), None);
+        // And a window reaching past the edge keeps the part that is on screen.
+        let (width, height, _) =
+            crop_frozen(&pixels, 4, 3, bounds, Rect::new(-8, -8, 2, 2)).unwrap();
+        assert_eq!((width, height), (2, 2));
     }
 
     #[test]

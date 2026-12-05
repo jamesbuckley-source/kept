@@ -918,7 +918,9 @@ One capture button in the title bar repeats the kind you used last; its chevron 
 **Region**, **Window**, **Full screen**, **Scrolling** and **Text** — plus **Capture the previous
 area** and **Capture Delay Settings…**. Window captures read UI Automation so the page comes out
 without the tab strip or border, scrolling capture wheels the window and stitches only the new rows,
-and a delay counts down in the corner so a menu can be opened first. The result is an ordinary image
+and a delay counts down in the corner so a menu can be opened first. When the countdown reaches zero
+the desktop itself freezes — a region, text or window capture then frames the very pixels that are
+stored, so nothing moves, opens or closes under the selection. The result is an ordinary image
 clip — thumbnail, OCR pass, history entry — and it is left on the clipboard, the way the Snipping
 Tool leaves its own.
 

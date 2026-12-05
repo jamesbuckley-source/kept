@@ -2,7 +2,7 @@
   "format": "copypaste-feature-tracker",
   "version": 1,
   "title": "Kept features",
-  "updatedAt": "2026-12-01T13:28:18.258Z",
+  "updatedAt": "2026-12-05T01:46:21.031Z",
   "features": [
     {
       "id": "copy-label-appears-too-late",
@@ -4330,8 +4330,24 @@
         "src-tauri/src/themes.rs",
         "src-tauri/src/commands.rs"
       ],
-      "updatedAt": "2026-12-01T13:28:18.258Z",
+      "updatedAt": "2026-12-05T00:39:37.643Z",
       "shippedIn": "1.3.2"
+    },
+    {
+      "id": "screenshot-captures-freeze-the-screen",
+      "title": "Region, window and text captures freeze the screen at the end of the countdown",
+      "area": "Capture",
+      "status": "shipped",
+      "summary": "Capture a region, Capture a window and Capture text from a region freeze the desktop the moment the delay runs out (or immediately, when there is no delay). On Windows the countdown is the last moment anything is live — the time to open a menu, hover a tooltip or move a window — and the frame it ends on is read once and handed to DWM as a layered window's own surface (a KeptCaptureFrozen popup over one BitBlt into a DIB section, presented with UpdateLayeredWindow and created disabled so WindowFromPoint and the automation lookup still see the real windows underneath). Because the backdrop is layered and click-through, a playing video or the Start menu can neither invalidate it nor flash through it, and the window picker never has to take a window's region away to look underneath. The dimmer or the highlight then work over that frame, and the stored clip is cropped out of the same buffer it shows, so what the user frames is exactly what is saved: a region drag can no longer catch a window that moved, and a window capture keeps a menu that was opened during the countdown instead of re-rendering the window afterwards. A window that lies entirely off the frozen frame still falls back to PrintWindow. Scroll and capture, Full screen, Previous area and the recorder keep their live paths, and macOS and Linux are unchanged because screencapture and maim take the picture at the end of the drag. Capture Delay Settings… and the README describe the freeze, and two new tests cover cropping a frozen frame at screen coordinates when a monitor sits left of the primary one.",
+      "owner": "",
+      "references": [
+        "src-tauri/src/capture.rs",
+        "src-tauri/src/countdown.rs",
+        "src/components/CaptureDelayMenu.tsx",
+        "README.md"
+      ],
+      "updatedAt": "2026-12-05T01:46:21.031Z",
+      "shippedIn": "next"
     }
   ]
 }

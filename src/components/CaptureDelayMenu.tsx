@@ -49,7 +49,7 @@ export function CaptureDelayDialog({ onClose }: { onClose: () => void }) {
   return (
     <PromptDialog
       title="Capture delay"
-      description="Seconds to count down after the area is chosen, before the picture is taken. Use it to open a menu or hover a tooltip — the desktop stays yours while it counts. 0 takes screenshots straight away, and Esc during a countdown cancels that shot."
+      description="Seconds to count down before the screen is frozen for a region or window capture. Use it to open a menu or hover a tooltip — the desktop stays live while it counts, then holds perfectly still so what you frame is exactly what is captured. 0 freezes straight away, and Esc during a countdown cancels that shot."
       label="Seconds"
       initialValue={String(delay)}
       placeholder="5"
