@@ -112,8 +112,8 @@ interface ClipDetailPaneProps {
   onOpenPath: (path: string) => void;
   /** Reveals a path clip in Explorer. */
   onRevealPath: (path: string) => void;
-  /** Copies a literal value shown in the pane, such as a path. */
-  onCopyValue: (text: string) => void;
+  /** Copies where the clip lives, counting a reuse rather than filing a new clip. */
+  onCopyPath: (clip: ClipSummary) => void;
   /** Archive collections, offered as the clip's single archive slot. */
   archives: Collection[];
   /** Current pane width in CSS pixels. */
@@ -654,7 +654,7 @@ export function ClipDetailPane({
   onExportMarkdown,
   onOpenUrl,
   onOpenEmail,
-  onOpenPath,  onRevealPath,  onCopyValue,  archives,
+  onOpenPath,  onRevealPath,  onCopyPath,  archives,
   width: storedWidth,
   onWidthChange,
   onWidthCommit,
@@ -1274,7 +1274,7 @@ export function ClipDetailPane({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onCopyValue(clipPaths.join("\n"))}
+                    onClick={() => onCopyPath(clip)}
                     title={
                       clipPaths.length > 1 ? "Copy every path" : "Copy this path"
                     }

@@ -4098,7 +4098,11 @@ function MainApp() {
                     onOpenEmail={openEmailClient}
                     onOpenPath={openFile}
                     onRevealPath={showPath}
-                    onCopyValue={copyValue}
+                    onCopyPath={(clip) => {
+                      if (clip.kind === "files") void copyFilePathsSilently(clip);
+                      else if (clip.video) void copyVideoPathSilently(clip);
+                      else void copyImagePathSilently(clip);
+                    }}
                     archives={collections.filter((collection) => collection.archived)}
                     width={settings?.detailPaneWidth ?? 286}
                     onWidthChange={() => undefined}
