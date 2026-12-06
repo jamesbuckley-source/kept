@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "windshift": {
+      "type": "http",
+      "url": "https://windshift.james-buckley.workers.dev/mcp"
+    }
+  }
+}

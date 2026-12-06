@@ -193,7 +193,7 @@ iteration.
 
 ## Cards to create
 
-All `planned`, in `docs/features.json`, area as listed:
+All `planned`, in the Windshift **Kept** board, area as listed:
 
 | Title | Area | Scope |
 |---|---|---|

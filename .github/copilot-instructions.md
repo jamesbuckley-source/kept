@@ -9,12 +9,22 @@ minutes, which makes every agent slower and the feedback loop useless.
 
 ## Feature tracker
 
-`docs/features.json` is the board behind the Kept Feature Tracker canvas
-(`copypaste-feature-tracker`, actions `list_features` / `add_feature` /
-`update_feature`).
+The board lives in **Windshift**, workspace **Kept** (key `KEPT`):
+<https://windshift.james-buckley.workers.dev/workspaces/3/board>
 
-Move a card to **in-progress** *before* any code, docs or tests for it are started,
+Use the `windshift` MCP server (configured in `.vscode/mcp.json`) for all board
+reads and writes. Do not edit `docs/features.json` — it is a frozen archive of the
+pre-Windshift board and is no longer the source of truth.
+
+Board shape:
+
+- **Statuses** — `Backlog`, `Planned`, `In Progress`, `Blocked`, `Shipped`.
+- **Area** — a workspace label (`Capture`, `Interface`, `Settings`, …). Filter or
+  group by label to get the old area view.
+- **Item type** — `Task` for everything.
+
+Move a card to **In Progress** *before* any code, docs or tests for it are started,
 and leave it there while the work is being written, tested and committed. Move it to
-**shipped** only once it is tested and shipped (committed on the release branch,
-`shippedIn` naming the release or `next`). A card in backlog or planned means no work
-has started on it; do not start work on a card without moving it first.
+**Shipped** only once it is tested and shipped (committed on the release branch).
+A card in Backlog or Planned means no work has started on it; do not start work on a
+card without moving it first.
