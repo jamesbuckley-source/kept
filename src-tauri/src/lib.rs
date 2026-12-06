@@ -212,7 +212,7 @@ pub fn run() {
             commands::copy_video_url,
             commands::copy_video_path,
             commands::copy_file_paths,
-            commands::copy_image_file,
+            commands::copy_image_path,
             commands::copy_clip_thumbnail,
             commands::reveal_save_location,
             commands::set_pinned,

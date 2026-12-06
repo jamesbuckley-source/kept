@@ -133,8 +133,8 @@ theme and the image editor. It can be re-run from Settings at any time.*
 - **Saves and drags** clips out: *Save as…* writes the image, the files or the text to a folder,
   and rows can be dragged straight into Explorer, an editor or a chat window.
 - **Copies paths** as text from the right-click menu: a file clip's originals (one per line for a
-  list), an image clip's stored PNG, or a video's MP4. Text lives only in the database, so it has
-  no path to hand over.
+  list) or an image clip's stored PNG. Text lives only in the database, so it has no path to hand
+  over.
 - **Selects many at once** and pins, tags, files or deletes the whole selection.
 - **Exports in bulk**: *Save to…* in the selection bar writes every picked clip into one folder.
 - **Exports Markdown notes**: with a vault folder set in *Settings → Markdown*, a text clip
@@ -700,8 +700,8 @@ reorders. The grips sit at the same inset as the sidebar's, so the two columns l
 which application it came from, when it was captured and how often it has been reused. A video adds
 its playing time — read from the MP4's own header the first time the clip is selected and remembered
 after that, which is why the first look at an old recording is a beat slower than later ones. Every
-clip that lives in a file also lists the path it lives at — a file clip's originals, an image clip's
-stored PNG, a video's MP4 — with a button to copy it.
+clip that lives in a file also lists the path it lives at — a file clip's originals or an image
+clip's stored PNG — with a button to copy it.
 
 Right-clicking a clip offers **Copy**, **Make Sticky**, **Quick preview** (what `Space` does),
 **Show properties**,
@@ -726,9 +726,9 @@ never offers a split that would produce one entry, and **Load link preview** onl
 clip whose payload is a URL.
 
 **Copy file path** (or **Copy file paths** for a list) sits on every clip that has a file behind it.
-A file clip copies its originals one per line; an image clip copies the path of its stored PNG; a
-video copies its MP4's. **Quick preview** and **Edit in image editor** are offered for a file clip
-whose single file is a PNG or JPEG, the same as for a copied picture.
+A file clip copies its originals one per line, and an image clip copies the path of its stored
+PNG. **Quick preview** and **Edit in image editor** are offered for a file clip whose single file
+is a PNG or JPEG, the same as for a copied picture.
 
 ### Quick preview
 

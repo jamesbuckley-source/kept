@@ -21,8 +21,7 @@ else keeps the file-list glyph it always had.
 **Copy file path** now sits on every clip that has a file behind it:
 
 - a file clip copies its originals as text, one path per line when it holds more than one;
-- an image clip copies the path of its stored PNG;
-- a video copies the path of its MP4.
+- an image clip copies the path of its stored PNG.
 
 Text lives only in the database, so it has no path and is not offered one.
 

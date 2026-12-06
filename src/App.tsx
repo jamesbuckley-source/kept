@@ -72,6 +72,7 @@ import {
   copyVideoUrl,
   copyVideoPath,
   copyFilePaths,
+  copyImagePath,
   copyClipThumbnail,
   createCollection,
   deleteClip,
@@ -1091,6 +1092,16 @@ function MainApp() {
           ? `Copied ${clip.filePaths.length} file paths.`
           : "Copied the file path.",
       );
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  /** Copies an image clip's stored file path, without filing a second clip. */
+  const copyImagePathSilently = useCallback(async (clip: ClipSummary) => {
+    try {
+      await copyImagePath(clip.id, false);
+      setNotice("Copied the image path.");
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -2919,7 +2930,7 @@ function MainApp() {
           onSelect: () =>
             void (clip.video
               ? copyVideoPathSilently(clip)
-              : copyValue(clip.imagePath ?? "")),
+              : copyImagePathSilently(clip)),
         });
       }
       if (clip.kind === "image" && clip.hasOcr) {
@@ -3077,8 +3088,8 @@ function MainApp() {
       copyVideoUrlSilently,
       copyVideoPathSilently,
       copyFilePathsSilently,
+      copyImagePathSilently,
       copyThumbnailSilently,
-      copyValue,
       showSaveLocation,
       exportGifClip,
       exportGifSilently,

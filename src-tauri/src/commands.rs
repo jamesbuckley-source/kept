@@ -2627,10 +2627,12 @@ pub fn copy_file_paths(
     finish_media_copy(&app, &state, &store, id, hash, hide_window)
 }
 
-/// Puts an image clip's stored file on the clipboard as a file, so a target that
-/// wants the picture itself gets the PNG rather than a rasterised copy.
+/// Puts an image clip's stored file path on the clipboard as plain text.
+///
+/// A dedicated command rather than a plain text copy, so asking for the path of a
+/// clip does not file a second, duplicate clip in the history.
 #[tauri::command]
-pub fn copy_image_file(
+pub fn copy_image_path(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
@@ -2640,13 +2642,10 @@ pub fn copy_image_file(
     let name = store
         .image_file(id)?
         .ok_or_else(|| AppError::msg("this clip has no stored image file"))?;
-    if store.media_is_sealed(&name) {
-        return Err(AppError::msg(
-            "this image is sealed in the vault, so it cannot be copied as a file",
-        ));
-    }
     let path = store.media_dir().join(&name);
-    let hash = clipboard::write_files(&[path.to_string_lossy().into_owned()])?;
+    let hash = clipboard::write(&ClipContent::Text(
+        path.to_string_lossy().into_owned(),
+    ))?;
     finish_media_copy(&app, &state, &store, id, hash, hide_window)
 }
 
