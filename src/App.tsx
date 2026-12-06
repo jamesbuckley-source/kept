@@ -4099,8 +4099,9 @@ function MainApp() {
                     onOpenPath={openFile}
                     onRevealPath={showPath}
                     onCopyPath={(clip) => {
+                      // Copies exactly what the row shows: a video's row is the still
+                      // frame beside the MP4, which is what its path names.
                       if (clip.kind === "files") void copyFilePathsSilently(clip);
-                      else if (clip.video) void copyVideoPathSilently(clip);
                       else void copyImagePathSilently(clip);
                     }}
                     archives={collections.filter((collection) => collection.archived)}
