@@ -727,8 +727,9 @@ clip whose payload is a URL.
 
 **Copy file path** (or **Copy file paths** for a list) sits on every clip that has a file behind it.
 A file clip copies its originals one per line, and an image clip copies the path of its stored
-PNG. **Quick preview** and **Edit in image editor** are offered for a file clip whose single file
-is a PNG or JPEG, the same as for a copied picture.
+PNG — for a video, that is the still frame beside the MP4, which **Copy video path** hands over
+instead. **Quick preview** and **Edit in image editor** are offered for a file clip whose single
+file is a PNG or JPEG, the same as for a copied picture.
 
 ### Quick preview
 

@@ -23,7 +23,9 @@ else keeps the file-list glyph it always had.
 - a file clip copies its originals as text, one path per line when it holds more than one;
 - an image clip copies the path of its stored PNG.
 
-Text lives only in the database, so it has no path and is not offered one.
+A video clip counts as an image here, so its path is the still frame Kept stored; the MP4 itself is
+the video menu's **Copy video path**. Text lives only in the database, so it has no path and is not
+offered one.
 
 ## The path is in the Details pane
 
