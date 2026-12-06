@@ -112,6 +112,8 @@ interface ClipDetailPaneProps {
   onOpenPath: (path: string) => void;
   /** Reveals a path clip in Explorer. */
   onRevealPath: (path: string) => void;
+  /** Copies a literal value shown in the pane, such as a path. */
+  onCopyValue: (text: string) => void;
   /** Archive collections, offered as the clip's single archive slot. */
   archives: Collection[];
   /** Current pane width in CSS pixels. */
@@ -652,7 +654,7 @@ export function ClipDetailPane({
   onExportMarkdown,
   onOpenUrl,
   onOpenEmail,
-  onOpenPath,  onRevealPath,  archives,
+  onOpenPath,  onRevealPath,  onCopyValue,  archives,
   width: storedWidth,
   onWidthChange,
   onWidthCommit,
@@ -836,6 +838,15 @@ export function ClipDetailPane({
   const contentKind = clip.contentKind;
   const archiveIds = new Set(archives.map((archive) => archive.id));
   const currentArchive = clip.collectionIds.find((id) => archiveIds.has(id)) ?? null;
+  // The path a clip lives at, when it has one: a file clip's originals, or an
+  // image clip's stored PNG (the still frame, for a video). Text lives only in the
+  // database, so it has none.
+  const clipPaths =
+    clip.kind === "files"
+      ? clip.filePaths
+      : clip.kind === "image" && clip.imagePath
+        ? [clip.imagePath]
+        : [];
 
   return (
     <aside
@@ -1247,6 +1258,34 @@ export function ClipDetailPane({
             <dd className="text-ink-dim tabular-nums">
               {formatCount(clip.copyCount, "time")}
             </dd>
+
+            {clipPaths.length > 0 && (
+              <>
+                <dt className="text-ink-faint">Path</dt>
+                <dd className="flex min-w-0 items-start gap-1">
+                  <span
+                    data-selectable
+                    title={clipPaths.join("\n")}
+                    className="min-w-0 flex-1 break-all font-mono text-[10px] leading-relaxed text-ink-dim"
+                  >
+                    {clipPaths.length === 1
+                      ? clipPaths[0]
+                      : `${clipPaths[0]} (+${clipPaths.length - 1} more)`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onCopyValue(clipPaths.join("\n"))}
+                    title={
+                      clipPaths.length > 1 ? "Copy every path" : "Copy this path"
+                    }
+                    aria-label="Copy the path"
+                    className="flex shrink-0 items-center justify-center rounded p-0.5 text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink"
+                  >
+                    <IconCopy className="size-3" />
+                  </button>
+                </dd>
+              </>
+            )}
           </dl>
         </Section>
 

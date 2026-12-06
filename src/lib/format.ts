@@ -121,6 +121,32 @@ export function clipMotionUrl(clip: ClipSummary): string | null {
   return null;
 }
 
+/** Extensions the backend can decode, so a file clip holding one can be previewed. */
+const PREVIEWABLE_IMAGE = /\.(png|jpe?g|jfif)$/i;
+
+/**
+ * The picture a file clip holds, when the file it was copied from is one.
+ *
+ * A copied image file keeps its own file on disk and only its thumbnail in the
+ * media folder, so the card and the preview draw that thumbnail. A list of files
+ * has no single picture to show.
+ */
+export function clipFileImageUrl(clip: ClipSummary): string | null {
+  if (clip.kind !== "files" || clip.filePaths.length !== 1) return null;
+  if (!PREVIEWABLE_IMAGE.test(clip.filePaths[0])) return null;
+  return clip.thumbFile ? mediaUrl(clip.thumbFile) : null;
+}
+
+/** The picture a clip shows in a preview: its own image, or a file clip's file. */
+export function clipPreviewImageUrl(clip: ClipSummary): string | null {
+  return clip.kind === "files" ? clipFileImageUrl(clip) : clipFullImageUrl(clip);
+}
+
+/** True when a clip has a picture worth opening the quick preview for. */
+export function clipHasPreviewImage(clip: ClipSummary): boolean {
+  return clip.kind === "files" ? clipFileImageUrl(clip) !== null : clipFullImageUrl(clip) !== null;
+}
+
 /** Rows in the list can be dragged out; images and files carry their real paths. */
 export function fileUri(path: string): string {
   return `file:///${path.replace(/\\/g, "/")}`;

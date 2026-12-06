@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { clipFullImageUrl, clipMotionUrl, describeClip } from "../lib/format";
+import { clipMotionUrl, clipPreviewImageUrl, clipHasPreviewImage, describeClip } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
 import type { ClipDetail, ClipSummary } from "../lib/types";
 import { AnimatedImage } from "./AnimatedImage";
@@ -370,7 +370,7 @@ export function ClipPreviewOverlay({
   // The list preview is truncated, so editing waits for the real payload just
   // as the detail pane's own editor does.
   const canEdit = detail !== null && !secretBlurred;
-  const imageUrl = clipFullImageUrl(clip);
+  const imageUrl = clipPreviewImageUrl(clip);
   // A clip with a recovered video gets the player, whether it started life as a
   // copied frame or as a pasted address.
   const videoUrl = clip.video ? clipMotionUrl(clip) : null;
@@ -387,7 +387,7 @@ export function ClipPreviewOverlay({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={`Preview of the selected ${clip.kind === "image" ? "image" : "text"} clip`}
+        aria-label={`Preview of the selected ${clipHasPreviewImage(clip) ? "image" : "text"} clip`}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
         style={
@@ -408,14 +408,14 @@ export function ClipPreviewOverlay({
           <h2 className="text-[11px] font-medium text-ink">
             {videoUrl
               ? "Video preview"
-              : clip.kind === "image"
+              : clipHasPreviewImage(clip)
                 ? "Image preview"
                 : "Text preview"}
           </h2>
           <span className="min-w-0 truncate text-[10px] text-ink-faint">{describeClip(clip)}</span>
           <span className="flex-1" />
           <span className="hidden text-[10px] text-ink-faint sm:inline">
-            {clip.kind === "image"
+            {clipHasPreviewImage(clip)
               ? "← → switch clips · Scroll to zoom · Space or Esc to close"
               : "← → switch clips · Space or Esc to close"}
           </span>
@@ -473,7 +473,7 @@ export function ClipPreviewOverlay({
               className={`max-h-full max-w-full rounded bg-black ${secretBlurred ? "blur-lg" : ""}`}
             />
           </div>
-        ) : clip.kind === "image" ? (
+        ) : clipHasPreviewImage(clip) ? (
           <>
             <div className="flex min-h-0 flex-1 p-3">
               {imageUrl ? (
@@ -502,7 +502,13 @@ export function ClipPreviewOverlay({
                     className={`checkerboard absolute left-1/2 top-1/2 rounded ${secretBlurred ? "blur-lg" : ""}`}
                   >
                     <AnimatedImage
-                      still={clip.imageFile ? mediaUrl(clip.imageFile) : null}
+                      still={
+                        clip.kind === "files"
+                          ? imageUrl
+                          : clip.imageFile
+                            ? mediaUrl(clip.imageFile)
+                            : null
+                      }
                       animated={clip.video ? null : clipMotionUrl(clip)}
                       video={clip.video ? clipMotionUrl(clip) : null}
                       alt="Clipboard image"

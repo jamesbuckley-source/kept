@@ -7,11 +7,8 @@ import type { ClipFilter, ClipSummary } from "../lib/types";
 /** Emitted by the backend whenever the stored history mutates. */
 const HISTORY_CHANGED = "history:changed";
 
-/**
- * One page is fetched at a time. The cap keeps the DOM small enough that plain
- * rendering stays smooth without pulling in a virtualiser.
- */
-const PAGE_SIZE = 500;
+/** Maximum supported by the settings UI and the backend history query. */
+const MAX_LIST_LIMIT = 100_000;
 
 export interface HistoryState {
   items: ClipSummary[];
@@ -27,6 +24,8 @@ export function useHistory(
   query: string,
   /** Ordering key; changing it must re-fetch because the backend sorts. */
   sortOrder: string,
+  /** Maximum clips in the user's retention setting; zero means unlimited. */
+  maxItems: number,
 ): HistoryState {
   const [items, setItems] = useState<ClipSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -49,7 +48,7 @@ export function useHistory(
       const page = await listClips({
         filter: filterRef.current,
         query,
-        limit: PAGE_SIZE,
+        limit: maxItems > 0 ? maxItems : MAX_LIST_LIMIT,
       });
       if (token !== requestId.current) return;
       setItems(page.items);
@@ -61,7 +60,7 @@ export function useHistory(
     } finally {
       if (token === requestId.current) setLoading(false);
     }
-  }, [filterKey, query, sortOrder]);
+  }, [filterKey, query, sortOrder, maxItems]);
 
   useEffect(() => {
     void reload();

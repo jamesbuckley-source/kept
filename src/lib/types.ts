@@ -40,6 +40,8 @@ export interface ClipSummary {
   contentKind: string | null;
   /** Absolute path of the stored image, for Explorer and drag targets. */
   imagePath: string | null;
+  /** The originals a file clip was copied from; empty for every other kind. */
+  filePaths: string[];
   /** True when the full animated GIF or video was recovered next to the still frame. */
   animated: boolean;
   /** True when that recovered asset is a video, so it renders as a player. */
@@ -63,8 +65,6 @@ export interface ClipSummary {
 export interface ClipDetail extends ClipSummary {
   /** Present for text clips. */
   text: string | null;
-  /** Present for file clips. */
-  filePaths: string[];
   /** Text recognised in an image clip, when there is any. */
   ocrText: string | null;
   /** A free-form note the user attached to the clip. */

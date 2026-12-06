@@ -560,6 +560,16 @@ export function copyVideoPath(id: number, hideWindow = true): Promise<void> {
   return invoke("copy_video_path", { id, hideWindow });
 }
 
+/** Puts a file clip's original paths on the clipboard, one per line. */
+export function copyFilePaths(id: number, hideWindow = true): Promise<void> {
+  return invoke("copy_file_paths", { id, hideWindow });
+}
+
+/** Puts an image clip's stored file on the clipboard as a file. */
+export function copyImageFile(id: number, hideWindow = true): Promise<void> {
+  return invoke("copy_image_file", { id, hideWindow });
+}
+
 /** Copies the still frame a video clip shows, rather than the video file. */
 export function copyClipThumbnail(id: number, hideWindow = true): Promise<void> {
   return invoke("copy_clip_thumbnail", { id, hideWindow });

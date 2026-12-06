@@ -145,6 +145,9 @@ pub struct ClipSummary {
     /// Absolute path of the stored image, so the UI can hand it to Explorer or a
     /// drag-and-drop target without knowing where the data folder lives.
     pub image_path: Option<String>,
+    /// The originals a file clip was copied from, so the list can offer their
+    /// paths and preview a file that is a picture without reading the payload.
+    pub file_paths: Vec<String>,
     /// True when an animated GIF or a video was recovered for this image clip, so
     /// copying it publishes the file rather than the rasterised first frame.
     pub animated: bool,

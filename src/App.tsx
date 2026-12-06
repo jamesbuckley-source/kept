@@ -43,7 +43,7 @@ import { useSettings } from "./hooks/useSettings";
 import { useStack } from "./hooks/useStack";
 import { useUpdater } from "./hooks/useUpdater";
 import { colorSchemeText } from "./lib/colorScheme";
-import { fileUri } from "./lib/format";
+import { fileUri, clipHasPreviewImage } from "./lib/format";
 import { projectUrl, releaseUrl } from "./lib/links";
 import type { EmojiEntry } from "./lib/emoji";
 import {
@@ -71,6 +71,7 @@ import {
   copyVideoFile,
   copyVideoUrl,
   copyVideoPath,
+  copyFilePaths,
   copyClipThumbnail,
   createCollection,
   deleteClip,
@@ -536,7 +537,12 @@ function MainApp() {
     loading,
     error: historyError,
     reload: reloadHistory,
-  } = useHistory(filter, searchText, settings?.sortOrder ?? "updated-desc");
+  } = useHistory(
+    filter,
+    searchText,
+    settings?.sortOrder ?? "updated-desc",
+    settings?.maxItems ?? 0,
+  );
 
   /**
    * Archived clips the current view is hiding. The empty state offers to include
@@ -1076,6 +1082,20 @@ function MainApp() {
     }
   }, []);
 
+  /** Copies a file clip's originals as paths, for a terminal or a script. */
+  const copyFilePathsSilently = useCallback(async (clip: ClipSummary) => {
+    try {
+      await copyFilePaths(clip.id, false);
+      setNotice(
+        clip.filePaths.length > 1
+          ? `Copied ${clip.filePaths.length} file paths.`
+          : "Copied the file path.",
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
   /** Opens the folder holding the clip's own file, with that file selected. */
   const showSaveLocation = useCallback(async (clip: ClipSummary) => {
     try {
@@ -1160,6 +1180,31 @@ function MainApp() {
       setError(errorMessage(e));
     }
   }, []);
+
+  /**
+   * Hands a file clip's picture to the editor chosen in Settings.
+   *
+   * The file is the user's own, so it is opened where it sits rather than copied
+   * into the media folder first; the editor saves over it as it would from Explorer.
+   */
+  const editFileImage = useCallback(async (clip: ClipSummary) => {
+    const path = clip.filePaths[0];
+    if (!path) return;
+    try {
+      await openPath(path);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  /** The Edit action for whichever kind of picture a clip holds. */
+  const editPicture = useCallback(
+    (clip: ClipSummary) => {
+      if (clip.kind === "files") void editFileImage(clip);
+      else void editImage(clip);
+    },
+    [editFileImage, editImage],
+  );
 
   /**
    * Hands the selection to a neighbour of the clips that are leaving the list.
@@ -2858,6 +2903,25 @@ function MainApp() {
           }),
         );
       }
+      // Every clip that lives in a file can hand that path over as text: a file
+      // clip's originals, an image's stored PNG, a video's MP4. Text lives only in
+      // the database, so it has no path to copy.
+      if (clip.kind === "files") {
+        items.push({
+          label: clip.filePaths.length > 1 ? "Copy file paths" : "Copy file path",
+          icon: <IconCopy className="size-3" />,
+          onSelect: () => void copyFilePathsSilently(clip),
+        });
+      } else if (clip.kind === "image" && (clip.video || clip.imagePath)) {
+        items.push({
+          label: clip.video ? "Copy video path" : "Copy image path",
+          icon: <IconCopy className="size-3" />,
+          onSelect: () =>
+            void (clip.video
+              ? copyVideoPathSilently(clip)
+              : copyValue(clip.imagePath ?? "")),
+        });
+      }
       if (clip.kind === "image" && clip.hasOcr) {
         items.push({
           label: "Copy text from image",
@@ -2870,6 +2934,15 @@ function MainApp() {
           label: "Edit in image editor",
           icon: <IconPencil className="size-3" />,
           onSelect: () => void editImage(clip),
+        });
+      }
+      // A file clip whose file is a picture gets the same Edit the image clips
+      // have; the editor opens the user's own file where it sits.
+      if (clip.kind === "files" && canEditImages && clipHasPreviewImage(clip)) {
+        items.push({
+          label: "Edit in image editor",
+          icon: <IconPencil className="size-3" />,
+          onSelect: () => void editFileImage(clip),
         });
       }
       if (clip.kind === "text") {
@@ -2898,8 +2971,8 @@ function MainApp() {
           icon: <IconImage className="size-3" />,
           onSelect: () => setPreviewId(clip.id),
           // A file list has no single thing to show, which is exactly why Space
-          // refuses it too.
-          disabled: clip.kind === "files",
+          // refuses it too — unless the file it holds is a picture.
+          disabled: !clipHasPreviewImage(clip),
         }),
         {
           label: "Show properties",
@@ -3003,12 +3076,15 @@ function MainApp() {
       copyVideoFileSilently,
       copyVideoUrlSilently,
       copyVideoPathSilently,
+      copyFilePathsSilently,
       copyThumbnailSilently,
+      copyValue,
       showSaveLocation,
       exportGifClip,
       exportGifSilently,
       dropClipsOnCollection,
       editImage,
+      editFileImage,
       canEditImages,
       exportNotes,
       canExportMarkdown,
@@ -3200,7 +3276,11 @@ function MainApp() {
           return;
         }
         // A group selection has no single clip to preview.
-        if (selectedClip && selectedIds.length < 2 && selectedClip.kind !== "files") {
+        if (
+          selectedClip &&
+          selectedIds.length < 2 &&
+          clipHasPreviewImage(selectedClip)
+        ) {
           event.preventDefault();
           setPreviewId(selectedClip.id);
         }
@@ -3932,7 +4012,7 @@ function MainApp() {
                         onCopy={(clip) => void copySilently(clip)}
                         onAddToStack={(clip) => void addToStack([clip.id])}
                         onCopyText={(clip) => void copyTextFromImage(clip)}
-                        onEditImage={canEditImages ? editImage : null}
+                        onEditImage={canEditImages ? editPicture : null}
                         onContextMenu={openClipMenu}
                         onTogglePin={(clip) => void togglePin(clip)}
                         onDelete={(clip) => void removeClip(clip)}
@@ -3956,7 +4036,7 @@ function MainApp() {
                         onActivate={(clip) => void activate(clip)}
                         onCopy={(clip) => void copySilently(clip)}
                         onAddToStack={(clip) => void addToStack([clip.id])}
-                        onEditImage={canEditImages ? editImage : null}
+                        onEditImage={canEditImages ? editPicture : null}
                         onContextMenu={openClipMenu}
                         onTogglePin={(clip) => void togglePin(clip)}
                         onDelete={(clip) => void removeClip(clip)}
@@ -4007,6 +4087,7 @@ function MainApp() {
                     onOpenEmail={openEmailClient}
                     onOpenPath={openFile}
                     onRevealPath={showPath}
+                    onCopyValue={copyValue}
                     archives={collections.filter((collection) => collection.archived)}
                     width={settings?.detailPaneWidth ?? 286}
                     onWidthChange={() => undefined}
@@ -4051,8 +4132,8 @@ function MainApp() {
               animateIn={!previewShownRef.current}
               onTextCommit={(clip, text) => void commitText(clip, text)}
               onEditImage={
-                canEditImages && previewClip.kind === "image" && !previewClip.video
-                  ? () => void editImage(previewClip)
+                canEditImages && clipHasPreviewImage(previewClip)
+                  ? () => editPicture(previewClip)
                   : null
               }
               textScale={settings?.previewTextScale ?? 100}

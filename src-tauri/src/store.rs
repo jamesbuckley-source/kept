@@ -720,6 +720,13 @@ impl Store {
             .image_path
             .as_ref()
             .map(|name| self.media_dir.join(name).to_string_lossy().into_owned());
+        // A file clip's originals are what its menu copies and opens, and a picture
+        // among them is what the preview shows, so the list carries them too.
+        let file_paths = if row.kind == ClipKind::Files {
+            self.files_for_row(&row).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         // The recovered asset lives beside the still frame under the row id, so
         // presence on disk is the flag; no extra column can drift out of sync.
         // A text clip only gets one when its whole payload was a movie address,
@@ -780,6 +787,7 @@ impl Store {
             color,
             content_kind,
             image_path,
+            file_paths,
             animated: motion.is_some(),
             video: motion.as_ref().is_some_and(|(kind, _)| kind.is_video()),
             motion_pending: motion.is_none() && self.motion_is_pending(row.id),
@@ -5394,6 +5402,12 @@ mod tests {
         );
         assert_eq!(store.detail(id).unwrap().file_paths.len(), 2);
         assert_eq!(all(&store).items[0].file_count, 2);
+        // The list carries the paths too, so a row can offer them without a
+        // second round trip for the payload.
+        assert_eq!(
+            all(&store).items[0].file_paths,
+            vec!["C:\\a.txt", "D:\\b.png"]
+        );
     }
 
     #[test]

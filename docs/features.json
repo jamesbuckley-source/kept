@@ -2,7 +2,7 @@
   "format": "copypaste-feature-tracker",
   "version": 1,
   "title": "Kept features",
-  "updatedAt": "2026-12-05T01:46:21.031Z",
+  "updatedAt": "2026-12-06T04:10:00.000Z",
   "features": [
     {
       "id": "copy-label-appears-too-late",
@@ -4348,6 +4348,17 @@
       ],
       "updatedAt": "2026-12-05T01:46:21.031Z",
       "shippedIn": "next"
+    },
+    {
+      "id": "files-that-are-images-need-additional-options-path-copy",
+      "title": "Files that are images need additional options, path copy",
+      "area": "General",
+      "status": "shipped",
+      "shippedIn": "next",
+      "summary": "Files that are of the type image should have the right-click options that a normal copied image has. Right now they lack the quick preview, the \"edit in image\" button and right click option, \"save image...\" \n\nAlso add \"copy file path\" to any clip types lacking it.\n\nAlso, add the path to the details pain on the right side for all clips",
+      "owner": "",
+      "references": [],
+      "updatedAt": "2026-12-06T04:10:00.000Z"
     }
   ]
 }

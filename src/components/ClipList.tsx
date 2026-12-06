@@ -1,5 +1,5 @@
 import { clipAction, type ClipAction } from "../lib/actions";
-import { formatRelative, describeClip, clipBadgeClass, clipImageUrl, clipLabel, clipName, leafName, clipMotionUrl } from "../lib/format";
+import { formatRelative, describeClip, clipBadgeClass, clipImageUrl, clipFileImageUrl, clipLabel, clipName, leafName, clipMotionUrl, clipHasPreviewImage } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
@@ -103,8 +103,9 @@ function Thumbnail({ clip }: { clip: ClipSummary }) {
   }
 
   // A pasted movie address has no image file but does have a moving asset, and
-  // `clipImageUrl` answers with that.
-  const image = clipImageUrl(clip);
+  // `clipImageUrl` answers with that. A file clip holding a picture shows the
+  // thumbnail Kept made of it, so the row looks like the file it is.
+  const image = clipImageUrl(clip) ?? clipFileImageUrl(clip);
   if (image) {
     return (
       <AnimatedImage
@@ -302,6 +303,17 @@ function ClipRow({
           <IconCopy className="size-3.5" />
         </button>
         {clip.kind === "image" && onEditImage && !clip.video && (
+          <button
+            type="button"
+            title="Edit in your image editor"
+            aria-label="Edit image"
+            onClick={onEditImage}
+            className="rounded p-1 text-ink-faint opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <IconPencil className="size-3.5" />
+          </button>
+        )}
+        {clip.kind === "files" && onEditImage && clipHasPreviewImage(clip) && (
           <button
             type="button"
             title="Edit in your image editor"

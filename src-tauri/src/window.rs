@@ -1251,6 +1251,7 @@ mod tests {
                 color: None,
                 content_kind: None,
                 image_path: None,
+                file_paths: Vec::new(),
                 animated: false,
                 video: false,
                 motion_pending: false,

@@ -1,5 +1,5 @@
 import { clipAction, type ClipAction } from "../lib/actions";
-import { formatRelative, clipBadgeClass, clipImageUrl, clipLabel, clipMotionUrl } from "../lib/format";
+import { formatRelative, clipBadgeClass, clipImageUrl, clipFileImageUrl, clipLabel, clipMotionUrl, clipHasPreviewImage } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { DragEvent as ReactDragEvent } from "react";
@@ -177,7 +177,7 @@ function Card({
             <IconClock className="size-3.5 animate-pulse" />
             <span className="text-[8px] uppercase tracking-wide">Downloading</span>
           </div>
-        ) : clipImageUrl(clip) ? (
+        ) : clipImageUrl(clip) ?? clipFileImageUrl(clip) ? (
           <AnimatedImage
             still={clip.thumbFile ? mediaUrl(clip.thumbFile) : null}
             animated={clip.video ? null : clipMotionUrl(clip)}
@@ -306,6 +306,20 @@ function Card({
             </button>
           )}
           {clip.kind === "image" && onEditImage && !clip.video && (
+            <button
+              type="button"
+              title="Edit in your image editor"
+              aria-label="Edit image"
+              onClick={(event) => {
+                event.stopPropagation();
+                onEditImage();
+              }}
+              className="rounded bg-canvas/85 p-1 text-ink-dim hover:text-ink"
+            >
+              <IconPencil className="size-3" />
+            </button>
+          )}
+          {clip.kind === "files" && onEditImage && clipHasPreviewImage(clip) && (
             <button
               type="button"
               title="Edit in your image editor"

@@ -82,7 +82,7 @@ pub fn list_clips(
     state.store.list(
         &filter.unwrap_or_default(),
         &query.unwrap_or_default(),
-        limit.unwrap_or(DEFAULT_PAGE).clamp(1, 1_000),
+        limit.unwrap_or(DEFAULT_PAGE).clamp(1, 100_000),
         offset.unwrap_or(0),
     )
 }
@@ -2607,6 +2607,49 @@ pub fn copy_video_path(
     finish_media_copy(&app, &state, &store, id, hash, hide_window)
 }
 
+/// Puts a file clip's original paths on the clipboard as plain text.
+///
+/// One path is copied as it is; a list is copied one path per line, which is what
+/// a terminal or a script can read back.
+#[tauri::command]
+pub fn copy_file_paths(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    hide_window: Option<bool>,
+) -> Result<()> {
+    let store = Arc::clone(&state.store);
+    let paths = store.file_paths(id)?;
+    if paths.is_empty() {
+        return Err(AppError::msg("this clip has no stored paths"));
+    }
+    let hash = clipboard::write(&ClipContent::Text(paths.join("\n")))?;
+    finish_media_copy(&app, &state, &store, id, hash, hide_window)
+}
+
+/// Puts an image clip's stored file on the clipboard as a file, so a target that
+/// wants the picture itself gets the PNG rather than a rasterised copy.
+#[tauri::command]
+pub fn copy_image_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    hide_window: Option<bool>,
+) -> Result<()> {
+    let store = Arc::clone(&state.store);
+    let name = store
+        .image_file(id)?
+        .ok_or_else(|| AppError::msg("this clip has no stored image file"))?;
+    if store.media_is_sealed(&name) {
+        return Err(AppError::msg(
+            "this image is sealed in the vault, so it cannot be copied as a file",
+        ));
+    }
+    let path = store.media_dir().join(&name);
+    let hash = clipboard::write_files(&[path.to_string_lossy().into_owned()])?;
+    finish_media_copy(&app, &state, &store, id, hash, hide_window)
+}
+
 /// Copies the still frame a video card shows rather than the video file.
 ///
 /// The menu offers this because the frame is what the list already shows, and a
@@ -3262,6 +3305,18 @@ pub fn update_settings(
 ) -> Result<Settings> {
     let before = state.store.settings();
     let after = state.store.update_settings(&patch)?;
+
+    if patch.get("maxItems").is_some()
+        || patch.get("maxAgeDays").is_some()
+        || patch.get("maxAgeHours").is_some()
+        || patch.get("secretMaxAgeMins").is_some()
+    {
+        match state.store.prune() {
+            Ok(removed) if removed > 0 => notify_history_changed(&app),
+            Ok(_) => {}
+            Err(e) => log::warn!("could not apply the updated retention settings: {e}"),
+        }
+    }
 
     // Print Screen belongs to the Snipping Tool until its per-user handler is
     // turned off, so the key has to be taken before the binding is registered —
