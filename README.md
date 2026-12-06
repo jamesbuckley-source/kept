@@ -104,7 +104,9 @@ theme and the image editor. It can be re-run from Settings at any time.*
   on the left of each header drags it into a new order.
 - **Previews** the full text, the image, the video or each file path before you commit to using
   it. `Space` opens a larger quick preview sized to the picture, with zoom for images, a player with
-  a scrubbable timeline for videos, and an auto-saving editor for text.
+  a scrubbable timeline for videos, and an auto-saving editor for text. A copied image file previews
+  like a copied picture: its own thumbnail on the card, zoom in the quick preview, and **Edit** in
+  your image editor.
 - **Previews links** from their address alone — the site's initial on a card — and, on request,
   fetches the page's own preview picture. Automatic fetching is off by default.
 - **Writes clips by hand**: the **Add clip** button in the toolbar opens a small window with
@@ -130,6 +132,9 @@ theme and the image editor. It can be re-run from Settings at any time.*
   carry their action as an inline button, so *Open link* / *Open Folder* is one click away.
 - **Saves and drags** clips out: *Save as…* writes the image, the files or the text to a folder,
   and rows can be dragged straight into Explorer, an editor or a chat window.
+- **Copies paths** as text from the right-click menu: a file clip's originals (one per line for a
+  list), an image clip's stored PNG, or a video's MP4. Text lives only in the database, so it has
+  no path to hand over.
 - **Selects many at once** and pins, tags, files or deletes the whole selection.
 - **Exports in bulk**: *Save to…* in the selection bar writes every picked clip into one folder.
 - **Exports Markdown notes**: with a vault folder set in *Settings → Markdown*, a text clip
@@ -491,6 +496,11 @@ restarts into it; a folder that is missing at startup falls back to the default 
 accepts hours or days, `0` keeps everything and archived clips are exempt. A folder on a cloud drive
 works — thumbnails are cached locally and reads to the drive are limited and retried.
 
+**Retention.** *Maximum clips* caps how many unpinned, unarchived clips are kept, and the history
+lists that many rather than an arbitrary page size, so the number you set is the number you see.
+Changing a retention setting prunes the history immediately instead of waiting for the next start.
+Pinned clips are never removed and do not count toward the limit.
+
 **Markdown.** The export folder (empty asks each time), the YAML front matter and the
 `YYYY-MM-DD` filename prefix are each a setting. The folder is never created, so a moved vault
 reports the problem instead of looking successful.
@@ -574,9 +584,12 @@ pasted movie address appears under Video as well.
 
 Copying a `.png` or `.jpg` in Explorer keeps the file where it is — Kept does not duplicate it — but
 it generates the card's small preview from it, so the copy shows a thumbnail in **Files** and is
-listed under **Images (All)** as well, beside the screenshots. Files captured before that existed get
-their preview on the next start, in the same background pass as text recognition. Only files that
-decode with the bundled PNG/JPEG codecs get a picture; anything else keeps the file-list glyph.
+listed under **Images (All)** as well, beside the screenshots. That file clip then behaves like a
+copied picture: it takes the same quick preview on `Space`, the same **Edit in image editor** action
+in the menu and the hover button, and **Copy file path** hands its original over as text. Files
+captured before that existed get their preview on the next start, in the same background pass as text
+recognition. Only files that decode with the bundled PNG/JPEG codecs get a picture; anything else
+keeps the file-list glyph.
 
 Images are also read with OCR in the background (Windows OCR on Windows, Tesseract on Linux Beta);
 the recognised text is indexed for search, shown under the preview, and copyable from a button on
@@ -686,7 +699,9 @@ reorders. The grips sit at the same inset as the sidebar's, so the two columns l
 **Details** lists the clip's type, its size on disk, the pixel dimensions, how many faces were found,
 which application it came from, when it was captured and how often it has been reused. A video adds
 its playing time — read from the MP4's own header the first time the clip is selected and remembered
-after that, which is why the first look at an old recording is a beat slower than later ones.
+after that, which is why the first look at an old recording is a beat slower than later ones. Every
+clip that lives in a file also lists the path it lives at — a file clip's originals, an image clip's
+stored PNG, a video's MP4 — with a button to copy it.
 
 Right-clicking a clip offers **Copy**, **Make Sticky**, **Quick preview** (what `Space` does),
 **Show properties**,
@@ -710,14 +725,21 @@ for file clips too.
 never offers a split that would produce one entry, and **Load link preview** only appears for a text
 clip whose payload is a URL.
 
+**Copy file path** (or **Copy file paths** for a list) sits on every clip that has a file behind it.
+A file clip copies its originals one per line; an image clip copies the path of its stored PNG; a
+video copies its MP4's. **Quick preview** and **Edit in image editor** are offered for a file clip
+whose single file is a PNG or JPEG, the same as for a copied picture.
+
 ### Quick preview
 
 `Space` with one clip selected opens a larger view over the history, dimmed and blurred behind it,
 sized to the content itself. Images get zoom controls (10–400%, wheel or footer, with a reset) and an
 **Edit** button when an editor is set; videos get a player with a scrubbable timeline and the still
 frame as the poster; text opens in a larger editor that saves as you type, with the Markdown toolbar
-when the clip is Markdown. `←`/`→` browse clip by clip without closing the overlay, a secret stays
-blurred until revealed, and `Space` or `Esc` closes it.
+when the clip is Markdown. A file clip holding a PNG or JPEG opens the same way as an image, drawing
+the thumbnail Kept made of it, and its **Edit** button hands the original file where it sits to your
+editor. `←`/`→` browse clip by clip without closing the overlay, a secret stays blurred until
+revealed, and `Space` or `Esc` closes it.
 
 Clicking a clip moves the keyboard into the list, so `Space`, the arrow keys and `Del` act on the
 selection rather than on the search box. The search box takes the caret when the window is summoned.
