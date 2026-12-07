@@ -87,13 +87,22 @@ pub struct AppState {
     pub recorder: Arc<recorder::Recorder>,
 }
 
+/// The Tauri context for this process.
+///
+/// Expanded in exactly one place: `generate_context!` embeds an info-plist symbol
+/// on macOS, so two expansions in one crate collide at link time. The process
+/// picks one of [`run`] / [`run_media_editor`] and hands it the context.
+pub fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 /// Entry point for the isolated media-editor child process (`kept --media-editor <manifest>`).
-pub fn run_media_editor(manifest_path: &std::path::Path) {
-    media_editor_app::run(manifest_path);
+pub fn run_media_editor(manifest_path: &std::path::Path, context: tauri::Context<tauri::Wry>) {
+    media_editor_app::run(manifest_path, context);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run(context: tauri::Context<tauri::Wry>) {
     tauri::Builder::default()
         // Must be registered before anything else: it decides whether this process
         // is the instance that gets to own the tray icon and the global hotkey.
@@ -317,7 +326,7 @@ commands::detect_keptcraft,
             commands::quick_commit_text,
             commands::quick_close,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building the tauri application")
         .run(|app, event| {
             if let RunEvent::Exit = event {

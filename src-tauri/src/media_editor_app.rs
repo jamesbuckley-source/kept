@@ -64,7 +64,7 @@ struct EditorState {
 }
 
 /// Entry point for `kept --media-editor <manifest.json>`.
-pub fn run(manifest_path: &Path) {
+pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     let raw = match std::fs::read_to_string(manifest_path) {
         Ok(raw) => raw,
         Err(e) => {
@@ -126,7 +126,7 @@ pub fn run(manifest_path: &Path) {
             editor_grab_frame,
             editor_cancel_render,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
 
     match result {
         Ok(app) => {
