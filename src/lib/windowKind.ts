@@ -27,7 +27,8 @@ export type WindowKind =
   | "ruler"
   | "ruler-unlock"
   | "stack"
-  | "quick";
+  | "quick"
+  | "media-editor";
 
 export function windowKind(): WindowKind {
   const fromUrl = new URLSearchParams(window.location.search).get("window");
@@ -45,6 +46,7 @@ export function windowKind(): WindowKind {
   }
   if (fromUrl === "stack") return fromUrl;
   if (fromUrl === "quick") return fromUrl;
+  if (fromUrl === "media-editor") return fromUrl;
 
   try {
     const label = getCurrentWindow().label;
@@ -60,6 +62,7 @@ export function windowKind(): WindowKind {
     )
       return label;
     if (label === "quick") return label;
+    if (label === "media-editor") return label;
     if (label.startsWith("sticky-")) return "sticky";
   } catch {
     // No Tauri internals: treat it as the main window, which is what a browser

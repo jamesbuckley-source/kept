@@ -13,6 +13,8 @@ import type {
   ClipFilter,
   ClipPage,
   Collection,
+  ConvertFormat,
+  ConvertReport,
   GifFavorite,
   GifQuality,
   GifResult,
@@ -362,6 +364,95 @@ export function exportGifClip(
   return invoke("export_gif_clip", { id, quality });
 }
 
+/** Launches the isolated video & animated GIF editor in its own process. */
+export function openMediaEditor(
+  id: number,
+  themeVars: [string, string][],
+  backgroundHex: string,
+): Promise<void> {
+  return invoke("open_media_editor", { id, themeVars, backgroundHex });
+}
+
+export type MediaOutputFormat = "mp4" | "gif" | "webm" | "webp" | "mov";
+
+export interface MediaCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MediaEditSpec {
+  startMs: number;
+  endMs: number;
+  crop: MediaCropRect | null;
+  rotate: number;
+  flipH: boolean;
+  flipV: boolean;
+  speed: number;
+  reverse: boolean;
+  mute: boolean;
+  resizeWidth: number;
+  fps: number;
+  format: MediaOutputFormat;
+}
+
+export interface MediaProbeInfo {
+  durationMs: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  isGif: boolean;
+}
+
+export interface MediaEditorBootstrap {
+  clipId: number;
+  clipTitle: string;
+  isGif: boolean;
+  ffmpegAvailable: boolean;
+  info: MediaProbeInfo | null;
+  probeError: string | null;
+  previewUrl: string | null;
+  filmstripUrls: string[];
+  themeVars: [string, string][];
+  lastSaveDir: string | null;
+}
+
+/** Editor-process IPC: loads session info, builds GIF preview proxy & filmstrip. */
+export function editorBootstrap(): Promise<MediaEditorBootstrap> {
+  return invoke<MediaEditorBootstrap>("editor_bootstrap");
+}
+
+/** Editor-process IPC: renders the edited media to a chosen path on disk. */
+export function editorExportFile(path: string, spec: MediaEditSpec): Promise<string> {
+  return invoke<string>("editor_export_file", { path, spec });
+}
+
+/** Editor-process IPC: renders and sends the result back to Kept (`new_clip` | `replace_clip`). */
+export function editorSaveToKept(
+  mode: "new_clip" | "replace_clip",
+  spec: MediaEditSpec,
+): Promise<string> {
+  return invoke<string>("editor_save_to_kept", { mode, spec });
+}
+
+/** Editor-process IPC: extracts a single PNG frame at `timeMs` and saves it to Kept. */
+export function editorGrabFrame(
+  timeMs: number,
+  crop: MediaCropRect | null,
+  rotate: number,
+  flipH: boolean,
+  flipV: boolean,
+): Promise<string> {
+  return invoke<string>("editor_grab_frame", { timeMs, crop, rotate, flipH, flipV });
+}
+
+/** Editor-process IPC: cancels any active FFmpeg render. */
+export function editorCancelRender(): Promise<void> {
+  return invoke("editor_cancel_render");
+}
+
 /**
  * Starts the fixed-size recording once the frame has been placed.
  *
@@ -578,6 +669,55 @@ export function copyClipThumbnail(id: number, hideWindow = true): Promise<void> 
 /** Stops the GIF conversion in flight, if there is one. */
 export function cancelGifExport(): Promise<void> {
   return invoke("cancel_gif_export");
+}
+
+/** The file name a "Convert to…" dialog should offer for this clip. */
+export function suggestConvertName(id: number, format: ConvertFormat): Promise<string> {
+  return invoke<string>("suggest_convert_name", { id, format });
+}
+
+/**
+ * Converts one clip and writes the result to `path`, leaving the clip alone.
+ * Resolves with the path actually written.
+ */
+export function convertClip(id: number, path: string, format: ConvertFormat): Promise<string> {
+  return invoke<string>("convert_clip", { id, path, format });
+}
+
+/**
+ * Converts one clip and files the result as a new clip, resolving with its id.
+ *
+ * Text targets become a text clip, image targets an image clip; PDF, Word and RTF
+ * have nowhere to live in the history, so they are file exports only. Resolves
+ * with `null` when the conversion produced exactly what the clip already holds,
+ * so nothing new was added.
+ */
+export function convertClipToClip(id: number, format: ConvertFormat): Promise<number | null> {
+  return invoke<number | null>("convert_clip_to_clip", { id, format });
+}
+
+/**
+ * Converts several clips in one background run, into `dir` or into new clips.
+ *
+ * Clips the format cannot describe are counted as skipped rather than failing the
+ * run, so a mixed selection still produces everything that fits.
+ */
+export function convertClips(
+  ids: number[],
+  format: ConvertFormat,
+  options: { dir?: string; asClips?: boolean },
+): Promise<ConvertReport> {
+  return invoke<ConvertReport>("convert_clips", {
+    ids,
+    format,
+    dir: options.dir ?? null,
+    asClips: options.asClips ?? false,
+  });
+}
+
+/** Stops the conversion in flight, between items of a batch. */
+export function cancelConversion(): Promise<void> {
+  return invoke("cancel_conversion");
 }
 
 /** Opens the folder holding the clip's file and selects it. */

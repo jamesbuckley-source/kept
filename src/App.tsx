@@ -32,6 +32,7 @@ import { PasteStackWindow } from "./components/PasteStackWindow";
 import { RecordBar } from "./components/RecordBar";
 import { WhatsNewDialog } from "./components/WhatsNewDialog";
 import { WhatsNewWindow } from "./components/WhatsNewWindow";
+import { MediaEditorWindow } from "./components/MediaEditorWindow";
 import { SearchBar, type ViewMode } from "./components/SearchBar";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar } from "./components/Sidebar";
@@ -61,7 +62,12 @@ import {
   captureWholeScreen,
   captureState,
   cancelGifExport,
+  cancelConversion,
   clearHistory,
+  convertClip,
+  convertClipToClip,
+  convertClips,
+  suggestConvertName,
   copyClip,
   copyCleanUrl,
   copyColor,
@@ -96,6 +102,7 @@ import {
   openPath,
   openEmail,
   openAddClipWindow,
+  openMediaEditor,
   openWizardWindow,
   openWhatsNewWindow,
   openRecordBar,
@@ -164,6 +171,8 @@ import {
   type ClipDetail,
   type ClipSummary,
   type Collection,
+  type ConvertFormat,
+  type ConvertProgress,
   type GifFavorite,
   type MarkdownExport,
   type SavedSearch,
@@ -318,11 +327,73 @@ function saveChoices(clip: ClipSummary): SaveChoice[] {
   }
 }
 
+/**
+ * How every conversion target is named and filtered.
+ *
+ * Kept in step with `ConvertFormat::filter_name` on the backend, which is what a
+ * batch report and the menu's wording are built from.
+ */
+const CONVERT_INFO: Record<
+  ConvertFormat,
+  { label: string; filterName: string; extensions: string[] }
+> = {
+  pdf: { label: "PDF document", filterName: "PDF document", extensions: ["pdf"] },
+  docx: { label: "Word document", filterName: "Word document", extensions: ["docx"] },
+  markdown: { label: "Markdown", filterName: "Markdown", extensions: ["md"] },
+  html: { label: "HTML page", filterName: "HTML page", extensions: ["html"] },
+  text: { label: "Plain text", filterName: "Plain text", extensions: ["txt"] },
+  rtf: { label: "Rich text", filterName: "Rich text", extensions: ["rtf"] },
+  png: { label: "PNG image", filterName: "PNG image", extensions: ["png"] },
+  jpeg: { label: "JPEG image", filterName: "JPEG image", extensions: ["jpg", "jpeg"] },
+  webp: { label: "WebP image", filterName: "WebP image", extensions: ["webp"] },
+  gif: { label: "GIF image", filterName: "GIF image", extensions: ["gif"] },
+  bmp: { label: "BMP image", filterName: "BMP image", extensions: ["bmp"] },
+  ico: { label: "Icon", filterName: "Icon", extensions: ["ico"] },
+  tiff: { label: "TIFF image", filterName: "TIFF image", extensions: ["tiff", "tif"] },
+  mp4: { label: "MP4 video", filterName: "MP4 video", extensions: ["mp4"] },
+  webm: { label: "WebM video", filterName: "WebM video", extensions: ["webm"] },
+  mov: { label: "MOV video", filterName: "MOV video", extensions: ["mov"] },
+};
+
+/**
+ * Targets that can become a new clip.
+ *
+ * A PDF, a Word file, an RTF document or a re-encoded video has nowhere to live in
+ * the history, so those are file exports only. Everything else is a payload a clip
+ * can hold.
+ */
+const NEW_CLIP_FORMATS = new Set<ConvertFormat>([
+  "markdown",
+  "html",
+  "text",
+  "png",
+  "jpeg",
+  "webp",
+  "gif",
+  "bmp",
+  "ico",
+  "tiff",
+]);
+
+/**
+ * Whether one clip can be converted into a new clip in `format`.
+ *
+ * A video or animated GIF clip cannot: its targets are animated containers, and a
+ * clip made from one would only hold a still or a re-encode Kept cannot store.
+ */
+function canBecomeClip(clip: ClipSummary, format: ConvertFormat): boolean {
+  return NEW_CLIP_FORMATS.has(format) && !clip.animated;
+}
+
+/** The targets the backend decided this clip can be rewritten as. */
+function convertChoices(clip: ClipSummary): ConvertFormat[] {
+  return clip.convertTargets as ConvertFormat[];
+}
+
 /** The last segment of a path, for naming a file in a notice. */
 function fileNameOf(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
-
 /** The folder a file sits in. */
 function folderOf(path: string): string {
   const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
@@ -417,6 +488,8 @@ function MainApp() {
   const [dataVersion, setDataVersion] = useState(0);
   /** A GIF conversion in flight, as the percentage the backend has reached. */
   const [gifJob, setGifJob] = useState<{ id: number; percent: number } | null>(null);
+  /** A "Convert to…" run in flight: how far along and what is being made. */
+  const [convertJob, setConvertJob] = useState<ConvertProgress | null>(null);
   /** The clip the progress bar belongs to, so another conversion cannot move it. */
   const gifJobId = useRef<number | null>(null);  /** Clips picked with Ctrl/Shift click, for the bulk bar. */
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -590,6 +663,31 @@ function MainApp() {
     listen<{ id: number; percent: number }>("gif:progress", (event) => {
       if (cancelled || event.payload.id !== gifJobId.current) return;
       setGifJob({ id: event.payload.id, percent: Math.max(0, Math.min(100, event.payload.percent)) });
+    })
+      .then((stop) => {
+        if (cancelled) stop();
+        else unlisten = stop;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // A batch conversion reports once per finished clip, which is what turns the
+  // status bar from "something is happening" into "3 of 8".
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    listen<ConvertProgress>("convert:progress", (event) => {
+      if (cancelled) return;
+      setConvertJob({
+        done: event.payload.done,
+        total: event.payload.total,
+        label: event.payload.label,
+        percent: event.payload.percent ?? null,
+      });
     })
       .then((stop) => {
         if (cancelled) stop();
@@ -1183,6 +1281,85 @@ function MainApp() {
     cancelGifExport().catch((e) => setError(errorMessage(e)));
   }, []);
 
+  /** Stops the conversion the progress bar is showing. */
+  const cancelConvert = useCallback(() => {
+    cancelConversion().catch((e) => setError(errorMessage(e)));
+  }, []);
+
+  /**
+   * Converts one clip and writes it where the user points the save dialog.
+   *
+   * The clip itself is untouched: a conversion is a copy in another format. The
+   * folder is remembered exactly as a plain save remembers it, so a run of
+   * conversions keeps landing together.
+   */
+  const convertToFile = useCallback(
+    async (clip: ClipSummary, format: ConvertFormat) => {
+      try {
+        if (!(await confirmSecretSave([clip]))) return;
+        const info = CONVERT_INFO[format];
+        const name = await suggestConvertName(clip.id, format);
+        const chosen = await save({
+          title: `Convert to ${info.filterName}`,
+          defaultPath: joinPath(settings?.lastSaveDir ?? "", name),
+          filters: [{ name: info.filterName, extensions: info.extensions }],
+        });
+        if (typeof chosen !== "string") return;
+        setConvertJob({ done: 0, total: 1, label: info.label, percent: null });
+        try {
+          const written = await convertClip(clip.id, chosen, format);
+          const folder = folderOf(written);
+          if (folder && folder !== settings?.lastSaveDir) {
+            void applyPatch({ lastSaveDir: folder });
+          }
+          announce(`Converted to ${fileNameOf(written)}.`, {
+            label: "Show folder",
+            run: () => void revealPath(folder),
+          });
+        } finally {
+          setConvertJob(null);
+        }
+      } catch (e) {
+        setConvertJob(null);
+        // A cancelled encode is not a failure: the user asked it to stop.
+        if (/cancelled|canceled/i.test(errorMessage(e))) setNotice("Stopped the conversion.");
+        else setError(errorMessage(e));
+      }
+    },
+    [announce, applyPatch, settings?.lastSaveDir],
+  );
+
+  /** Converts one clip and files the result as a new clip in history. */
+  const convertToClip = useCallback(
+    async (clip: ClipSummary, format: ConvertFormat) => {
+      const label = CONVERT_INFO[format].label;
+      try {
+        setConvertJob({ done: 0, total: 1, label, percent: null });
+        let filed: number | null;
+        try {
+          filed = await convertClipToClip(clip.id, format);
+        } finally {
+          setConvertJob(null);
+        }
+        // Nothing to add: a lossless target leaves the payload identical, and
+        // filing it would only bump the clip it came from.
+        if (filed === null) {
+          setNotice(`This clip is already what ${label} would produce.`);
+          return;
+        }
+        setNotice(`Added the converted ${label} to your history.`);
+        bump();
+      } catch (e) {
+        setConvertJob(null);
+        setError(errorMessage(e));
+      }
+    },
+    [bump],
+  );
+
+  
+
+
   /** Hands an image clip to the editor chosen in Settings. */
   const editImage = useCallback(async (clip: ClipSummary) => {
     try {
@@ -1216,6 +1393,39 @@ function MainApp() {
     },
     [editFileImage, editImage],
   );
+
+  /** Launches the isolated video & animated GIF editor process for a clip. */
+  const editMedia = useCallback(async (clip: ClipSummary) => {
+    try {
+      const style = getComputedStyle(document.documentElement);
+      const varNames = [
+        "--color-canvas",
+        "--color-panel",
+        "--color-title-bar",
+        "--color-tool-bar",
+        "--color-panel-2",
+        "--color-panel-3",
+        "--color-edge",
+        "--color-edge-soft",
+        "--color-ink",
+        "--color-ink-dim",
+        "--color-ink-faint",
+        "--color-accent",
+        "--color-accent-hi",
+        "--color-accent-dim",
+        "--color-danger",
+        "--color-ok",
+        "--color-warn",
+      ];
+      const themeVars: [string, string][] = varNames
+        .map((name): [string, string] => [name, style.getPropertyValue(name).trim()])
+        .filter(([, val]) => val.length > 0);
+      const bg = style.getPropertyValue("--color-canvas").trim() || "#0b0e14";
+      await openMediaEditor(clip.id, themeVars, bg);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
 
   /**
    * Hands the selection to a neighbour of the clips that are leaving the list.
@@ -2637,6 +2847,97 @@ function MainApp() {
     [applyPatch, settings?.detailPaneOpen],
   );
 
+/**
+   * Converts the whole selection in one background run.
+   *
+   * Clips the format cannot describe are counted rather than failing the run, so
+   * a selection of screenshots and a note still produces every image.
+   */
+  const convertSelection = useCallback(
+    async (format: ConvertFormat, asClips: boolean) => {
+      try {
+        const chosenClips = picked
+          .map((id) => items.find((item) => item.id === id))
+          .filter((clip): clip is ClipSummary => clip !== undefined);
+        if (chosenClips.length === 0) return;
+
+        let dir: string | undefined;
+        if (!asClips) {
+          const chosen = await openDialog({
+            directory: true,
+            multiple: false,
+            title: `Convert ${picked.length} clips to a folder`,
+          });
+          if (typeof chosen !== "string") return;
+          dir = chosen;
+        }
+        if (!(await confirmSecretSave(chosenClips))) return;
+
+        const info = CONVERT_INFO[format];
+        setConvertJob({ done: 0, total: picked.length, label: info.label, percent: null });
+        let report;
+        try {
+          report = await convertClips(picked, format, { dir, asClips });
+        } finally {
+          setConvertJob(null);
+        }
+        clearSelection();
+        bump();
+
+        const made = report.created.length;
+        const left =
+          report.skipped > 0
+            ? ` ${report.skipped} ${report.skipped === 1 ? "clip had" : "clips had"} nothing to convert.`
+            : "";
+        const failed = report.failed.length > 0 ? ` ${report.failed.length} failed.` : "";
+        if (asClips) {
+          setNotice(
+            `Added ${made} converted ${info.label} clip${made === 1 ? "" : "s"} to your history.${left}${failed}`,
+          );
+        } else {
+          announce(
+            `Converted ${report.written.length} clip${report.written.length === 1 ? "" : "s"} to ${info.filterName}.${left}${failed}`,
+            { label: "Show folder", run: () => void revealPath(dir ?? "") },
+          );
+        }
+        if (report.failed.length > 0) setError(report.failed.join("\n"));
+      } catch (e) {
+        setConvertJob(null);
+        setError(errorMessage(e));
+      }
+    },
+    [announce, bump, clearSelection, items, openDialog, picked],
+  );
+
+  /**
+   * The targets every picked clip shares.
+   *
+   * The intersection rather than the union: a batch should not report half its
+   * selection as skipped because one clip was a screenshot.
+   */
+  const selectionConvertTargets = useMemo(() => {
+    const chosen = picked
+      .map((id) => items.find((item) => item.id === id))
+      .filter((clip): clip is ClipSummary => clip !== undefined);
+    if (chosen.length === 0) return [] as ConvertFormat[];
+    const shared = chosen
+      .map((clip) => new Set(convertChoices(clip)))
+      .reduce((left, right) => new Set([...left].filter((format) => right.has(format))));
+    return [...shared] as ConvertFormat[];
+  }, [items, picked]);
+
+  /**
+   * True when any picked clip is a video or animated GIF.
+   *
+   * Those cannot become a new clip — their targets are animated containers — so
+   * the batch never offers "to new clips" for a selection that includes one.
+   */
+  const selectionHasMotion = useMemo(
+    () =>
+      picked.some((id) => items.find((item) => item.id === id)?.animated === true),
+    [items, picked],
+  );
+
   const openClipMenu = useCallback(
     (clip: ClipSummary, event: ReactMouseEvent) => {
       event.preventDefault();
@@ -2689,6 +2990,33 @@ function MainApp() {
           icon: <IconSave className="size-3" />,
           onSelect: () => void bulkExport(true),
         });
+        // Only formats every picked clip shares, so nothing in the batch is
+        // quietly skipped.
+        if (selectionConvertTargets.length > 0) {
+          items.push({
+            label: `Convert ${count} clips to folder…`,
+            icon: <IconSave className="size-3" />,
+            onSelect: () => undefined,
+            submenu: selectionConvertTargets.map((format) => ({
+              label: CONVERT_INFO[format].label,
+              onSelect: () => void convertSelection(format, false),
+            })),
+          });
+          const asClips = selectionConvertTargets.filter((format) =>
+            NEW_CLIP_FORMATS.has(format),
+          );
+          if (asClips.length > 0 && !selectionHasMotion) {
+            items.push({
+              label: `Convert ${count} clips to new clips`,
+              icon: <IconCopy className="size-3" />,
+              onSelect: () => undefined,
+              submenu: asClips.map((format) => ({
+                label: CONVERT_INFO[format].label,
+                onSelect: () => void convertSelection(format, true),
+              })),
+            });
+          }
+        }
         if (settings?.lastSaveDir) {
           items.push({
             label: `Save ${count} clips to “${fileNameOf(settings.lastSaveDir)}”`,
@@ -2940,6 +3268,13 @@ function MainApp() {
           onSelect: () => void copyTextFromImage(clip),
         });
       }
+      if (clip.video || clip.animated) {
+        items.push({
+          label: clip.video ? "Edit video…" : "Edit GIF…",
+          icon: <IconPencil className="size-3" />,
+          onSelect: () => void editMedia(clip),
+        });
+      }
       if (clip.kind === "image" && canEditImages && !clip.video) {
         items.push({
           label: "Edit in image editor",
@@ -3053,6 +3388,36 @@ function MainApp() {
         });
       }
 
+      // Only the conversions the backend says this payload supports, so the menu
+      // never offers one that would fail.
+      const convertTargets = convertChoices(clip);
+      if (convertTargets.length > 0) {
+        items.push({
+          label: "Convert to file…",
+          icon: <IconSave className="size-3" />,
+          onSelect: () => undefined,
+          submenu: convertTargets.map((format) => ({
+            label: CONVERT_INFO[format].label,
+            onSelect: () => void convertToFile(clip, format),
+          })),
+        });
+        // A PDF or a Word file has nowhere to live in the history, so those
+        // targets are file exports only — and a video clip cannot become a clip at
+        // all.
+        const asClips = convertTargets.filter((format) => canBecomeClip(clip, format));
+        if (asClips.length > 0) {
+          items.push({
+            label: "Convert to new clip…",
+            icon: <IconCopy className="size-3" />,
+            onSelect: () => undefined,
+            submenu: asClips.map((format) => ({
+              label: CONVERT_INFO[format].label,
+              onSelect: () => void convertToClip(clip, format),
+            })),
+          });
+        }
+      }
+
       // Only text can be a secret, and only a text clip is worth marking.
       if (clip.kind === "text") {
         items.push(
@@ -3093,9 +3458,14 @@ function MainApp() {
       showSaveLocation,
       exportGifClip,
       exportGifSilently,
+      convertToFile,
+      convertToClip,
+      convertSelection,
+      selectionConvertTargets,
       dropClipsOnCollection,
       editImage,
       editFileImage,
+      editMedia,
       canEditImages,
       exportNotes,
       canExportMarkdown,
@@ -4152,6 +4522,11 @@ function MainApp() {
                   ? () => editPicture(previewClip)
                   : null
               }
+              onEditMedia={
+                previewClip.video || previewClip.animated
+                  ? () => void editMedia(previewClip)
+                  : null
+              }
               textScale={settings?.previewTextScale ?? 100}
               onTextScale={(next) => void applyPatch({ previewTextScale: next })}
             />
@@ -4174,6 +4549,8 @@ function MainApp() {
         now={now}
         gifJob={gifJob}
         onCancelGif={cancelGif}
+        convertJob={convertJob}
+        onCancelConvert={cancelConvert}
       />
 
       {prompt && (
@@ -4388,6 +4765,9 @@ export default function App() {
   }
   if (kind === "wizard") {
     return <WizardWindow />;
+  }
+  if (kind === "media-editor") {
+    return <MediaEditorWindow />;
   }
   if (kind === "sticky") {
     const rawId = new URLSearchParams(window.location.search).get("id");

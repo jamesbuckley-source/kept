@@ -1262,6 +1262,7 @@ mod tests {
                 face_count: 0,
                 url_cleaned: false,
                 has_rich: false,
+                convert_targets: Vec::new(),
             },
             text: None,
             file_paths: Vec::new(),

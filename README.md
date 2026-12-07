@@ -132,11 +132,20 @@ theme and the image editor. It can be re-run from Settings at any time.*
   carry their action as an inline button, so *Open link* / *Open Folder* is one click away.
 - **Saves and drags** clips out: *Save as…* writes the image, the files or the text to a folder,
   and rows can be dragged straight into Explorer, an editor or a chat window.
+- **Converts to another format**: *Convert to file…* writes a text clip as **PDF**, **Word**,
+  **Markdown**, **HTML**, plain text or RTF, and an image as PNG, JPEG, WebP, GIF, BMP, ICO, TIFF
+  or a single-page PDF; *Convert to new clip…* files the result back into the history. Rich text
+  copied from a browser keeps its headings, lists and links, the work runs off the UI thread, and
+  a whole selection converts in one run with a progress bar and a Cancel button.
 - **Copies paths** as text from the right-click menu: a file clip's originals (one per line for a
   list) or an image clip's stored PNG. Text lives only in the database, so it has no path to hand
   over.
 - **Selects many at once** and pins, tags, files or deletes the whole selection.
 - **Exports in bulk**: *Save to…* in the selection bar writes every picked clip into one folder.
+- **Edits video and GIFs**: **Edit video…** or **Edit GIF…** opens a separate window with a filmstrip
+  timeline, trim handles, crop, rotation, flips, speed and reverse. The result can be MP4, animated
+  GIF, WebM, animated WebP or MOV, filed back into history or saved to a file, and a frame under the
+  playhead becomes an image clip with **Grab frame**.
 - **Exports Markdown notes**: with a vault folder set in *Settings → Markdown*, a text clip
   becomes a dated note with YAML front matter — from the right-click menu, the preview pane,
   the selection bar or `Ctrl+Shift+M`.
@@ -470,8 +479,8 @@ setting goes off. There are three consequences worth knowing:
 `Ctrl+Click` extends the selection, `Shift+Click` takes a range and `Ctrl+A` takes everything visible.
 A bar above the list then offers **Pin**, **Unpin**, **Tag…**, **Collect…**, **Save to…** and
 **Delete**; `Del` deletes the selection and `Esc` clears it. The right-click menu gains *Export N as
-Markdown* (text clips only) and *Add N clips to Stack*, and the selection keeps its place after a
-delete.
+Markdown* (text clips only), *Convert N clips to folder…* and *Add N clips to Stack*, and the
+selection keeps its place after a delete.
 
 ## Settings
 
@@ -758,6 +767,49 @@ the new text — and opening the same clip again raises the window already on sc
 | ![Sticky image](docs/screenshots/sticky-image.png) | ![Sticky note](docs/screenshots/sticky-markdown.png) |
 | *An image note with its zoom control.* | *A Markdown note, rendered, with the source one click away.* |
 
+## Convert to another format
+
+The right-click menu turns a clip into a different kind of file without changing the clip itself. A
+conversion is a copy: the original stays in history exactly as it was copied.
+
+| The clip holds | It can leave as |
+|---|---|
+| Text (or one `.txt`, `.md`, `.html`, `.json`, `.csv`, `.xml`, `.log`, `.yaml`, `.toml` or `.ini` file) | PDF, Word (`.docx`), Markdown, HTML, plain text, RTF |
+| An image (or one `.png`, `.jpg`, `.webp`, `.gif`, `.bmp`, `.ico` or `.tif` file) | PNG, JPEG, WebP, GIF, BMP, ICO, TIFF, or a one-page PDF |
+| A video or an animated GIF | MP4, WebM, MOV, animated WebP, GIF |
+
+**Convert to file…** opens a save dialog already named for the target, remembers the folder like any
+other save, and offers *Show folder* when it finishes. **Convert to new clip…** files the result back
+into history instead — a text target becomes a text clip, an image target an image clip. A PDF or a
+Word file has nowhere to live in the history, so those are file exports only. The menu only lists the
+formats the payload actually supports, so nothing offered can fail.
+
+A conversion that would produce exactly what the clip already holds adds nothing and says so: a
+screenshot is already stored as PNG, so *Convert to new clip → PNG* reports that the clip is already
+in that form rather than quietly bumping the clip it came from. A video or an animated GIF is offered
+the video containers instead — those re-encode the moving picture through FFmpeg and are always file
+exports, since a re-encoded video has no place in the history. The status bar counts the encode's own
+progress and **Cancel** stops it.
+
+What was copied keeps its shape: rich text taken from a browser arrives as real headings, lists,
+links, code blocks and tables in every target — the captured HTML is converted to Markdown once and
+each writer renders that, rather than flattening to plain lines. A transparent PNG converted to JPEG
+is composited onto white, never black, and an ICO is fitted to a square 256 px icon.
+
+A selection converts in one go: **Convert N clips to folder…** and **Convert N clips to new clips**
+list only the formats every picked clip shares, so the batch never reports half its selection as
+skipped. A bar in the status line counts the clips as they finish, with a **Cancel** button that stops
+between items. All of the work happens on a background thread — a PDF layout or a large image never
+blocks the window — and a file is only moved into place once it is complete, so a failure cannot
+truncate something already there.
+
+Everything is done in Rust with no external programs: [`printpdf`] and [`docx-rs`] write the
+documents, with the bundled Noto Sans embedded so a PDF looks the same on a machine that has no fonts
+installed.
+
+[`printpdf`]: https://github.com/friebetill/printpdf
+[`docx-rs`]: https://github.com/bokuweb/docx-rs
+
 ## Collections, archives and tags
 
 Hovering a collection in the sidebar reveals two actions: archive it, or delete it. Double-clicking
@@ -990,6 +1042,28 @@ the only external program Kept uses, and *Settings → Screen Recording → Inst
 with winget when it is missing; the section also holds the audio source, the frame rate, the pointer
 switch and the record/stop/pause shortcuts.
 
+## The video and GIF editor
+
+A video or an animated GIF clip opens in an editor of its own — **Edit video…** or **Edit GIF…** in the
+right-click menu, and the same action as a hover button on the clip. It runs as a separate process, so
+a long FFmpeg render, a heavy webview or a crash cannot take the clipboard history down with it, and
+the main window stays usable while it works.
+
+![The video and GIF editor](docs/screenshots/media-editor.png)
+
+*The editor for a video clip: trim handles over the filmstrip, crop and rotate, and the format picker.*
+
+Trimming is done on the timeline: drag the ends of the blue selection, or set the In and Out points
+from the transport bar, which reports the output length as you go. Beyond trimming there is **Crop**
+(free or a fixed aspect), rotate in 90° steps, flip on either axis, speed from 0.5× to 2× and
+**Reverse**, plus a resize width for the output.
+
+The format picker chooses what the result becomes — MP4 (H.264), animated GIF, WebM (VP9), animated
+WebP or MOV — and **Grab frame** files the frame under the playhead as an ordinary image clip.
+**Save to Kept** offers *Save as new clip* or *Replace clip*; **Save As…** writes the result wherever
+you point the dialog. Everything is done by FFmpeg, which is the one external program Kept uses, and
+*Settings → Screen Recording* installs it when it is missing.
+
 ## Facial recognition
 
 Image clips are scanned once, on a background thread, by YuNet — the 227 KB model from OpenCV Zoo,
@@ -1175,6 +1249,11 @@ data-folder relocation and cleanup, theme sanitising, text recognition from a re
 image fixture, media path-traversal rejection, the `DROPFILES` layout used for file lists, the
 quick-paste trigger and deny-list normalisation, and KeptCraft detection and its command line.
 
+Conversion has its own set: every image target round-tripped through an encoder, a transparent PNG
+landing on white in a JPEG, the supported targets for each payload shape, rich clipboard HTML keeping
+its headings and links on the way to Markdown, HTML/Word/PDF produced as real files whose text can be
+read back, and a clip converted end to end through the store.
+
 Four tests are `#[ignore]`d: two because they touch the live system clipboard, and two because
 they need FFmpeg and a desktop on the machine — one records two seconds of the screen and checks the
 MP4 it produces, the other checks that the encoder's audio devices are found and parsed.
@@ -1196,6 +1275,9 @@ script that creates a demo file list.
   guarantees there impossible.
 - Search covers the first 16 KB of a clip (see above).
 - File clips record paths; if the files move afterwards the entry is stale.
+- **Convert to new clip** keeps the converted *pixels*: history stores images as PNG, so a clip made
+  from a JPEG or WebP target holds the converted image rather than that container. **Convert to
+  file…** writes the real format.
 
 ## License
 

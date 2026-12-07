@@ -60,6 +60,12 @@ export interface ClipSummary {
   urlCleaned: boolean;
   /** True when a text clip carries HTML/RTF beside its plain text. */
   hasRich: boolean;
+  /**
+   * The formats this clip can be rewritten as, in menu order. Decided by the
+   * backend from the payload's shape, so the menu never offers a conversion that
+   * would fail; empty for a clip nothing can be made of.
+   */
+  convertTargets: string[];
 }
 
 export interface ClipDetail extends ClipSummary {
@@ -104,6 +110,44 @@ export type SaveFormat =
   | "json"
   | "image"
   | "motion";
+
+/** A target of "Convert to…". Documents, images and video never mix within one clip. */
+export type ConvertFormat =
+  | "pdf"
+  | "docx"
+  | "markdown"
+  | "html"
+  | "text"
+  | "rtf"
+  | "png"
+  | "jpeg"
+  | "webp"
+  | "gif"
+  | "bmp"
+  | "ico"
+  | "tiff"
+  | "mp4"
+  | "webm"
+  | "mov";
+
+/** What a batch conversion wrote, filed and left out. */
+export interface ConvertReport {
+  written: string[];
+  created: number[];
+  /** Clips the target format cannot describe, which were left alone. */
+  skipped: number;
+  /** One line per item that failed, with the reason. */
+  failed: string[];
+}
+
+/** Progress of a running conversion, emitted once per finished item. */
+export interface ConvertProgress {
+  done: number;
+  total: number;
+  label: string;
+  /** How far through the current item an encoder is, when one is running. */
+  percent: number | null;
+}
 
 export interface ClipPage {
   items: ClipSummary[];

@@ -15,6 +15,7 @@ mod capture;
 mod clipboard;
 mod color;
 mod commands;
+mod convert;
 mod countdown;
 mod crypto;
 mod editor;
@@ -28,6 +29,9 @@ mod legacy;
 mod markdown;
 mod media;
 mod media_cache;
+mod media_editor;
+mod media_editor_app;
+mod media_editor_bridge;
 #[cfg(not(windows))]
 mod media_server;
 #[cfg(target_os = "macos")]
@@ -81,6 +85,11 @@ pub struct AppState {
     /// The screen recording in progress, shared by the toolbar, the floating
     /// controls and the shortcuts that stop or pause it.
     pub recorder: Arc<recorder::Recorder>,
+}
+
+/// Entry point for the isolated media-editor child process (`kept --media-editor <manifest>`).
+pub fn run_media_editor(manifest_path: &std::path::Path) {
+    media_editor_app::run(manifest_path);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -240,8 +249,14 @@ pub fn run() {
             commands::suggest_save_name,
             commands::save_clips,
             commands::export_gif,
-    commands::export_gif_clip,
-    commands::cancel_gif_export,
+            commands::export_gif_clip,
+            commands::cancel_gif_export,
+            commands::convert_clip,
+            commands::convert_clip_to_clip,
+            commands::convert_clips,
+            commands::cancel_conversion,
+            commands::suggest_convert_name,
+            commands::open_media_editor,
             commands::export_markdown,
             commands::copy_text,
             commands::copy_clean_url,
@@ -355,6 +370,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     // A move completed on the previous run: the old copy is no longer in use.
     storage::cleanup_previous(&default_dir, store.data_dir());
+    media_editor_bridge::cleanup_stale_sessions();
 
     // Images captured before text recognition existed are processed once, in the
     // background, so startup never blocks on them.

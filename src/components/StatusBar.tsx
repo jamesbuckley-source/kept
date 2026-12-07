@@ -1,5 +1,5 @@
 import { formatBytes, formatCount } from "../lib/format";
-import type { Settings, Stats } from "../lib/types";
+import type { ConvertProgress, Settings, Stats } from "../lib/types";
 import { IconClock, IconPause, IconPlay } from "./icons";
 
 interface StatusBarProps {
@@ -23,6 +23,21 @@ interface StatusBarProps {
   gifJob: { id: number; percent: number } | null;
   /** Stops the conversion the bar is showing. */
   onCancelGif: () => void;
+  /** A "Convert to…" run, or null when nothing is converting. */
+  convertJob: ConvertProgress | null;
+  /** Stops that run, between the items of a batch. */
+  onCancelConvert: () => void;
+}
+
+/**
+ * How far through a conversion the bar should be.
+ *
+ * An encoder reports its own percentage once it has started; before that — and for
+ * the formats that finish in one step — it is the place in the batch.
+ */
+function conversionPercent(job: ConvertProgress): number {
+  if (job.percent !== null) return Math.max(0, Math.min(100, job.percent));
+  return Math.round((job.done / Math.max(1, job.total)) * 100);
 }
 
 export function StatusBar({
@@ -40,6 +55,8 @@ export function StatusBar({
   now,
   gifJob,
   onCancelGif,
+  convertJob,
+  onCancelConvert,
 }: StatusBarProps) {
   const truncated = total > shown;
   const remainingMinutes =
@@ -85,6 +102,37 @@ export function StatusBar({
             type="button"
             onClick={onCancelGif}
             title="Stop making the GIF"
+            className="rounded px-1 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink"
+          >
+            Cancel
+          </button>
+        </span>
+      )}
+
+      {convertJob && (
+        <span className="flex items-center gap-1.5" role="status" aria-live="polite">
+          <span className="text-ink-dim">
+            {convertJob.total > 1
+              ? `Converting ${convertJob.done}/${convertJob.total}…`
+              : `Converting to ${convertJob.label}…`}
+          </span>
+          <span
+            role="progressbar"
+            aria-label="Conversion progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={conversionPercent(convertJob)}
+            className="h-1.5 w-24 overflow-hidden rounded-full bg-panel-3"
+          >
+            <span
+              className="block h-full rounded-full bg-accent transition-[width] duration-200"
+              style={{ width: `${conversionPercent(convertJob)}%` }}
+            />
+          </span>
+          <button
+            type="button"
+            onClick={onCancelConvert}
+            title="Stop converting"
             className="rounded px-1 py-0.5 text-[10px] text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink"
           >
             Cancel

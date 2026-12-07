@@ -377,6 +377,15 @@ impl Store {
     }
 
     /// Path of the moving asset, for the copy path that publishes it as a file.
+    /// Returns the cached summary of one clip, if it exists.
+    pub fn summary(&self, id: i64) -> Option<ClipSummary> {
+        self.state
+            .read()
+            .clips
+            .get(&id)
+            .map(|clip| clip.summary.clone())
+    }
+
     pub fn motion_path(&self, id: i64) -> Option<PathBuf> {
         self.motion(id).map(|(_, path)| path)
     }
@@ -739,6 +748,18 @@ impl Store {
             }
             ClipKind::Files => None,
         };
+        // Decided once, here, so the right-click menu can offer exactly the
+        // conversions that will work without asking the backend first. A clip
+        // backed by a video or an animated GIF gets the video containers instead of
+        // the document or image ones, which would convert its poster frame.
+        let convert_targets: Vec<String> = crate::convert::targets(
+            row.kind,
+            &file_paths,
+            motion.is_some(),
+        )
+        .into_iter()
+        .map(str::to_string)
+        .collect();
         // Where the video came from, so the menu can offer its address. A pasted
         // movie address is its own source and never needed a column.
         let video_url = if motion.as_ref().is_some_and(|(kind, _)| kind.is_video()) {
@@ -798,6 +819,7 @@ impl Store {
             face_count: row.face_count,
             url_cleaned: row.original_url.is_some(),
             has_rich: row.html.is_some() || row.rtf.is_some(),
+            convert_targets,
         };
 
         Ok(IndexedClip {
@@ -2757,6 +2779,80 @@ impl Store {
         Ok(true)
     }
 
+    /// Replaces a clip's moving asset (MP4 or GIF) and its poster/thumbnail in place.
+    ///
+    /// Used by the isolated media editor's "Replace clip" action so the clip keeps its
+    /// id, tags, collections, pin state, and notes while updating its pixels and media.
+    pub fn replace_motion_clip(
+        &self,
+        id: i64,
+        kind: crate::animated::MotionKind,
+        media_bytes: &[u8],
+        poster_width: u32,
+        poster_height: u32,
+        poster_rgba: &[u8],
+    ) -> Result<()> {
+        let row = {
+            let conn = self.conn.lock();
+            load_clip_row(&conn, id)?
+        }
+        .ok_or_else(|| AppError::NotFound(format!("clip {id}")))?;
+        if row.media_sealed {
+            return Err(AppError::msg(
+                "unlock the vault before replacing a sealed clip",
+            ));
+        }
+
+        let files = media::write_image_files(
+            &self.media_dir,
+            poster_width,
+            poster_height,
+            poster_rgba,
+            self.settings().max_image_bytes,
+        )?;
+        let now = now_ms();
+        let byte_size = media_bytes.len() as i64;
+        let updated = {
+            let conn = self.conn.lock();
+            conn.execute(
+                "UPDATE clips
+                    SET image_path = ?2, thumb_path = ?3, byte_size = ?4,
+                        width = ?5, height = ?6, updated_at = ?7
+                  WHERE id = ?1",
+                params![
+                    id,
+                    files.image,
+                    files.thumb,
+                    byte_size,
+                    i64::from(poster_width),
+                    i64::from(poster_height),
+                    now
+                ],
+            )?
+        };
+        if updated == 0 {
+            files.cleanup(&self.media_dir);
+            return Err(AppError::NotFound(format!("clip {id}")));
+        }
+
+        // Remove any previous motion file of the opposite kind (e.g. MP4 -> GIF or vice versa).
+        for ext in ["mp4", "gif"] {
+            if ext != kind.extension() {
+                let _ = std::fs::remove_file(self.media_dir.join(format!("{id}.{ext}")));
+            }
+        }
+        let motion_path = self.media_dir.join(format!("{id}.{}", kind.extension()));
+        std::fs::write(&motion_path, media_bytes)?;
+
+        for old in [row.image_path, row.thumb_path].into_iter().flatten() {
+            if old != files.image && old != files.thumb {
+                let _ = std::fs::remove_file(self.media_dir.join(old));
+            }
+        }
+        self.refresh_entry(id)?;
+        Ok(())
+    }
+
     /// Copies a clip's payload into a folder the user picked, so it stops living
     /// only inside the encrypted database.
     ///
@@ -2881,6 +2977,65 @@ impl Store {
             .flatten()
             .map(|(kind, _)| kind);
         self.save_name(&row, moving)
+    }
+
+    /// The name a "Convert to…" dialog should offer, with the target extension.
+    ///
+    /// Built from the same name a save would use, so a converted copy of a clip
+    /// lands next to its sibling rather than inventing an unrelated name.
+    pub fn convert_name(&self, id: i64, format: crate::convert::ConvertFormat) -> Result<String> {
+        let row = self.clip_row(id)?;
+        let base = self.save_name(&row, None)?;
+        let stem = Path::new(&base)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "clip".to_string());
+        // A Markdown clip's first line is often a marker (`# Heading`), and a
+        // converted file reads better without it in its name.
+        let trimmed = stem.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+        let stem = if trimmed.is_empty() { "clip" } else { trimmed };
+        Ok(format!("{stem}.{}", format.extension()))
+    }
+
+    /// Everything "Convert to…" needs from a clip, decrypted once.
+    ///
+    /// Reading it here rather than in the converter keeps the vault key, the
+    /// sealed-media rule and the media lookup inside the store, where every other
+    /// read already lives.
+    pub fn clip_source(&self, id: i64) -> Result<crate::convert::ClipSource> {
+        let row = self.clip_row(id)?;
+        let files = if row.kind == ClipKind::Files {
+            self.files_for_row(&row)?
+        } else {
+            Vec::new()
+        };
+        let image = match (row.kind, row.image_path.as_ref()) {
+            (ClipKind::Image, Some(name)) => {
+                let bytes = self
+                    .media_bytes(name)?
+                    .ok_or_else(|| AppError::msg(UNLOCK_TO_SAVE))?;
+                let decoded = image::load_from_memory(&bytes)?;
+                let rgba = decoded.to_rgba8();
+                Some((rgba.width(), rgba.height(), rgba.into_raw()))
+            }
+            _ => None,
+        };
+        let text = if row.kind == ClipKind::Text {
+            Some(self.readable_body(&row)?)
+        } else {
+            None
+        };
+        Ok(crate::convert::ClipSource {
+            kind: row.kind,
+            text,
+            html: self.rich_html(&row),
+            rtf: vault_text(self.vault_key().as_ref(), &row.rtf, &row.rtf_nonce),
+            image,
+            files,
+            // The recovered video or GIF is what makes this clip a moving picture,
+            // and what a video conversion re-encodes.
+            motion: self.motion(id).map(|(_, path)| path),
+        })
     }
 
     /// File name for a clip. `moving` names the recovered asset's format when a
@@ -7394,6 +7549,43 @@ mod tests {
         let target = out.path().join("my own name.md");
         store.save_clip_as(id, &target, SaveFormat::Markdown).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "chosen name");
+    }
+
+    #[test]
+    fn a_clip_converts_through_the_store() {
+        let (store, _dir) = test_store();
+        let out = tempfile::tempdir().unwrap();
+        let id = match store
+            .insert_clip(unique_text_clip("# Heading\n\nBody **text**.\n"))
+            .unwrap()
+        {
+            InsertOutcome::Inserted(id) => id,
+            _ => unreachable!(),
+        };
+
+        // The name a dialog offers carries the target extension, never the source's.
+        assert_eq!(
+            store.convert_name(id, crate::convert::ConvertFormat::Pdf).unwrap(),
+            "Heading.pdf"
+        );
+
+        // And the whole path works: read the clip once, then write every document
+        // target from that one read.
+        let source = store.clip_source(id).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let ctx = crate::convert::ConvertContext::quiet(&cancel);
+        for format in [
+            crate::convert::ConvertFormat::Pdf,
+            crate::convert::ConvertFormat::Docx,
+            crate::convert::ConvertFormat::Html,
+            crate::convert::ConvertFormat::Text,
+            crate::convert::ConvertFormat::Rtf,
+        ] {
+            let target = out.path().join(format!("clip.{}", format.extension()));
+            crate::convert::convert_to_file(&source, format, &target, &ctx).unwrap();
+            let written = std::fs::read(&target).unwrap();
+            assert!(!written.is_empty(), "{} wrote nothing", format.key());
+        }
     }
 
     #[test]

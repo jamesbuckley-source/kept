@@ -15,7 +15,8 @@
     "ruler",
     "ruler-unlock",
     "stack",
-    "quick"
+    "quick",
+    "media-editor"
   ],
   "permissions": [
     "core:default",

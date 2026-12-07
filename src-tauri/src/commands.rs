@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use base64::Engine as _;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -17,6 +18,7 @@ use crate::AppState;
 use crate::animated;
 use crate::capture;
 use crate::clipboard::{self, EVENT_HISTORY_CHANGED};
+use crate::convert;
 use crate::error::{AppError, Result};
 use crate::giphy::{self, GifResult};
 use crate::hashing;
@@ -3132,6 +3134,22 @@ fn content_for(store: &crate::store::Store, id: i64) -> Result<ClipContent> {
 /// Every mutating command must call this. Without it the list has no way to learn
 /// that rows moved, so it only refreshes when the filter changes — which is
 /// exactly the stale-after-delete and reverting-checkbox behaviour.
+pub(crate) fn notify_history_changed_pub(app: &AppHandle) {
+    notify_history_changed(app);
+}
+
+/// Launches the isolated video & animated GIF editor in a self-contained child process.
+#[tauri::command]
+pub fn open_media_editor(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    theme_vars: Vec<(String, String)>,
+    background_hex: String,
+) -> Result<()> {
+    crate::media_editor_bridge::launch(&app, &state, id, theme_vars, background_hex)
+}
+
 fn notify_history_changed(app: &AppHandle) {
     if let Err(e) = app.emit(EVENT_HISTORY_CHANGED, ()) {
         log::warn!("could not emit the history change event: {e}");
@@ -4390,6 +4408,364 @@ pub fn cancel_gif_export() {
     }
 }
 
+/// Emitted while clips are being converted, once per finished item.
+pub const EVENT_CONVERT_PROGRESS: &str = "convert:progress";
+
+/// The conversion "Cancel" would stop. One slot, for the same reason the GIF job
+/// has one: the interface shows a single bar.
+static CONVERT_JOB: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+fn begin_convert_job() -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    match CONVERT_JOB.lock() {
+        Ok(mut slot) => *slot = Some(Arc::clone(&flag)),
+        Err(e) => log::warn!("could not record the conversion job: {e}"),
+    }
+    flag
+}
+
+fn end_convert_job(flag: &Arc<AtomicBool>) {
+    match CONVERT_JOB.lock() {
+        Ok(mut slot) => {
+            if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, flag)) {
+                *slot = None;
+            }
+        }
+        Err(e) => log::warn!("could not clear the conversion job: {e}"),
+    }
+}
+
+/// Stops the conversion in flight, between items of a batch or at the next step
+/// of a single one.
+#[tauri::command]
+pub fn cancel_conversion() {
+    match CONVERT_JOB.lock() {
+        Ok(slot) => {
+            if let Some(flag) = slot.as_ref() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+        Err(e) => log::warn!("could not reach the conversion job: {e}"),
+    }
+}
+
+/// The file name a "Convert to…" dialog should offer.
+#[tauri::command]
+pub fn suggest_convert_name(
+    state: State<'_, AppState>,
+    id: i64,
+    format: String,
+) -> Result<String> {
+    let format = convert::ConvertFormat::parse(&format)?;
+    state.store.convert_name(id, format)
+}
+
+/// Converts one clip and writes the result to the file the user chose.
+///
+/// The clip is left exactly as it is: a conversion is a copy in another format,
+/// not a new clip and not a replacement. A video target re-encodes through FFmpeg,
+/// which is why the job reports its way along like a GIF export does.
+#[tauri::command]
+pub async fn convert_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    path: String,
+    format: String,
+) -> Result<String> {
+    let target = std::path::PathBuf::from(path.trim());
+    if !target.is_absolute() {
+        return Err(AppError::msg("choose an absolute file path"));
+    }
+    let format = convert::ConvertFormat::parse(&format)?;
+    let source = state.store.clip_source(id)?;
+    let written = target.to_string_lossy().into_owned();
+    let settings = state.store.settings();
+    let ffmpeg = recorder::ffmpeg_path(&settings);
+    let label = format.filter_name();
+
+    // Off the main thread: laying out a PDF, encoding a large image or re-encoding a
+    // video is real work, and a synchronous command would hold the window's message
+    // loop for the whole of it.
+    let job = begin_convert_job();
+    let inner = Arc::clone(&job);
+    let progress_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        // Built here rather than outside, so the closure owns what it reports with.
+        let report = |percent: u8| {
+            let _ = progress_app.emit(
+                EVENT_CONVERT_PROGRESS,
+                serde_json::json!({
+                    "done": 0,
+                    "total": 1,
+                    "label": label,
+                    "percent": percent,
+                }),
+            );
+        };
+        let ctx = convert::ConvertContext {
+            cancel: &inner,
+            progress: &report,
+            ffmpeg: ffmpeg.as_deref(),
+            gif_fps: settings.gif_export_fps,
+            gif_width: settings.gif_export_width,
+        };
+        convert::convert_to_file(&source, format, &target, &ctx)
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("the conversion could not run: {e}")))?;
+    end_convert_job(&job);
+    result?;
+    log::info!("converted clip {id} to {}", format.key());
+    Ok(written)
+}
+
+/// Converts one clip and files the result as a new clip in history.
+///
+/// Only the formats a clip can hold are offered here: text targets come back as a
+/// text clip, image targets as an image clip. A PDF or a Word file has nowhere to
+/// belong in the history, so those are file exports only.
+///
+/// Resolves with `None` when the conversion produced exactly what the clip already
+/// holds. Kept's de-duplication would otherwise fold the result into the source row
+/// and bump it, which looks like the clip was edited rather than converted.
+#[tauri::command]
+pub async fn convert_clip_to_clip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    format: String,
+) -> Result<Option<i64>> {
+    let format = convert::ConvertFormat::parse(&format)?;
+    let source = state.store.clip_source(id)?;
+    let store = Arc::clone(&state.store);
+    let label = format.filter_name();
+    let original = store.content_hash(id)?;
+
+    let job = begin_convert_job();
+    let made = tauri::async_runtime::spawn_blocking(move || -> Result<Option<i64>> {
+        let new = match convert::convert_for_clip(&source, format)? {
+            convert::ClipConversion::Text(text) => {
+                build_new_clip(ClipContent::Text(text), Some(label.into()))
+            }
+            convert::ClipConversion::Image {
+                width,
+                height,
+                rgba,
+            } => build_new_clip(ClipContent::Image { width, height, rgba }, Some(label.into())),
+        };
+        // A lossless target (PNG, WebP, an already-plain text clip turned into plain
+        // text) leaves the payload identical. Filing it would de-duplicate onto the
+        // source itself, so there is genuinely nothing new to add.
+        if new.content_hash == original {
+            return Ok(None);
+        }
+        Ok(match store.insert_clip(new)? {
+            crate::store::InsertOutcome::Inserted(id)
+            | crate::store::InsertOutcome::Duplicate(id) => Some(id),
+        })
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("the conversion could not run: {e}")))?;
+    end_convert_job(&job);
+    let new_id = made?;
+    if let Some(new_id) = new_id {
+        notify_history_changed(&app);
+        log::info!("clip {id} became {label} clip {new_id}");
+    } else {
+        log::info!("clip {id} already holds exactly what {label} would produce");
+    }
+    Ok(new_id)
+}
+
+/// What a batch conversion wrote, made and left out.
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertReport {
+    /// Files written, for a conversion that asked for a folder.
+    pub written: Vec<String>,
+    /// Clips filed, for a conversion that asked for new clips.
+    pub created: Vec<i64>,
+    /// Clips the target format cannot describe, which were left alone.
+    pub skipped: usize,
+    /// Why an item failed, one line each.
+    pub failed: Vec<String>,
+}
+
+/// Converts several clips at once, either into a folder or into new clips.
+///
+/// Incompatible clips are counted and skipped rather than failing the whole run:
+/// a selection of screenshots and a note should still produce the images.
+#[tauri::command]
+pub async fn convert_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    format: String,
+    dir: Option<String>,
+    as_clips: Option<bool>,
+) -> Result<ConvertReport> {
+    let format = convert::ConvertFormat::parse(&format)?;
+    let as_clips = as_clips.unwrap_or(false);
+    let target = match (as_clips, dir.as_deref()) {
+        (true, _) => None,
+        (false, Some(dir)) => {
+            let folder = std::path::PathBuf::from(dir.trim());
+            if !folder.is_absolute() {
+                return Err(AppError::msg("choose an absolute folder path"));
+            }
+            if !folder.is_dir() {
+                return Err(AppError::msg("that folder no longer exists"));
+            }
+            Some(folder)
+        }
+        (false, None) => return Err(AppError::msg("choose a folder to convert into")),
+    };
+
+    let store = Arc::clone(&state.store);
+    let total = ids.len();
+    let label = format.filter_name();
+    let progress_app = app.clone();
+    let settings = state.store.settings();
+    let ffmpeg = recorder::ffmpeg_path(&settings);
+
+    let job = begin_convert_job();
+    let cancel = Arc::clone(&job);
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        let mut report = ConvertReport::default();
+        for (index, id) in ids.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            // A video re-encode reports its own percentage; the bar also carries the
+            // place in a batch, so both move together.
+            let tick = |percent: u8| {
+                let _ = progress_app.emit(
+                    EVENT_CONVERT_PROGRESS,
+                    serde_json::json!({
+                        "done": index + 1,
+                        "total": total,
+                        "label": label,
+                        "percent": percent,
+                    }),
+                );
+            };
+            let ctx = convert::ConvertContext {
+                cancel: &cancel,
+                progress: &tick,
+                ffmpeg: ffmpeg.as_deref(),
+                gif_fps: settings.gif_export_fps,
+                gif_width: settings.gif_export_width,
+            };
+            let outcome = (|| -> Result<bool> {
+                let source = store.clip_source(*id)?;
+                match &target {
+                    Some(folder) => {
+                        let name = store.convert_name(*id, format)?;
+                        let path = unique_path(folder, &name);
+                        convert::convert_to_file(&source, format, &path, &ctx)?;
+                        report.written.push(path.to_string_lossy().into_owned());
+                        Ok(true)
+                    }
+                    None => {
+                        let new = match convert::convert_for_clip(&source, format)? {
+                            convert::ClipConversion::Text(text) => {
+                                build_new_clip(ClipContent::Text(text), Some(label.into()))
+                            }
+                            convert::ClipConversion::Image {
+                                width,
+                                height,
+                                rgba,
+                            } => build_new_clip(
+                                ClipContent::Image { width, height, rgba },
+                                Some(label.into()),
+                            ),
+                        };
+                        // Identical payload: filing it would de-duplicate onto the
+                        // source, so there is nothing to add and nothing to report.
+                        if new.content_hash == store.content_hash(*id)? {
+                            return Ok(false);
+                        }
+                        let filed = match store.insert_clip(new)? {
+                            crate::store::InsertOutcome::Inserted(id)
+                            | crate::store::InsertOutcome::Duplicate(id) => id,
+                        };
+                        report.created.push(filed);
+                        Ok(true)
+                    }
+                }
+            })();
+            match outcome {
+                Ok(true) => {}
+                // A clip that already holds the result is skipped, not failed: the
+                // user asked for a conversion and the history is already in that
+                // state.
+                Ok(false) => report.skipped += 1,
+                // "Cannot convert" is not a failure either: the clip simply had
+                // nothing to give this format.
+                Err(AppError::Message(message))
+                    if message.contains("cannot be converted") || message.contains("holds an image, not")
+                        || message.contains("no image to convert") =>
+                {
+                    report.skipped += 1;
+                }
+                Err(e) => report.failed.push(format!("clip {id}: {e}")),
+            }
+            let _ = progress_app.emit(
+                EVENT_CONVERT_PROGRESS,
+                serde_json::json!({
+                    "done": index + 1,
+                    "total": total,
+                    "label": label,
+                    "percent": serde_json::Value::Null,
+                }),
+            );
+        }
+        report
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("the conversion could not run: {e}")))?;
+    end_convert_job(&job);
+
+    if !report.created.is_empty() {
+        notify_history_changed(&app);
+    }
+    log::info!(
+        "converted {} clip(s) to {}: {} written, {} filed, {} skipped, {} failed",
+        total,
+        format.key(),
+        report.written.len(),
+        report.created.len(),
+        report.skipped,
+        report.failed.len()
+    );
+    Ok(report)
+}
+
+/// A path in `folder` that does not exist yet, suffixing ` (2)`, ` (3)` … as needed.
+fn unique_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let candidate = folder.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let file = std::path::Path::new(name);
+    let stem = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "clip".to_string());
+    let extension = file
+        .extension()
+        .map(|ext| format!(".{}", ext.to_string_lossy()))
+        .unwrap_or_default();
+    for copy in 2..10_000 {
+        let candidate = folder.join(format!("{stem} ({copy}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    folder.join(name)
+}
+
 /// Writes one Markdown note per text clip, skipping images and file lists.
 ///
 /// The folder is the one from the settings unless the caller resolved a
@@ -4628,8 +5004,8 @@ pub fn get_rich_text(state: State<'_, AppState>, id: i64) -> Result<RichText> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ExportWatch, SaveWatch, build_stack_document, escape_rtf, file_url, import_paths,
-        is_email_address, listing, newest_export, push_rtf_image, read_text_file,
+        ExportWatch, SaveWatch, build_new_clip, build_stack_document, escape_rtf, file_url,
+        import_paths, is_email_address, listing, newest_export, push_rtf_image, read_text_file,
         rtf_looks_well_formed, save_shortcuts, text_clip_body, typed_text_clip,
     };
 
@@ -4672,8 +5048,63 @@ mod tests {
     }
 
     #[test]
-    fn a_text_capture_keeps_the_words_and_drops_the_edges() {
-        // Recognition pads a screenshot with the blank line above and below the
+    fn a_lossless_conversion_matches_the_source_and_adds_nothing() {
+        // The guard behind `convert_clip_to_clip` returning `None`. Kept stores
+        // images as PNG, so converting one to PNG is the same payload: filing it
+        // would de-duplicate onto the source and bump that clip instead of adding
+        // a new one.
+        let (store, _dir) = test_store();
+        let id = insert_image(&store, 40);
+        let source = store.clip_source(id).unwrap();
+
+        let png = match crate::convert::convert_for_clip(&source, crate::convert::ConvertFormat::Png)
+            .unwrap()
+        {
+            crate::convert::ClipConversion::Image {
+                width,
+                height,
+                rgba,
+            } => build_new_clip(ClipContent::Image { width, height, rgba }, None),
+            _ => panic!("an image clip converts to an image"),
+        };
+        assert_eq!(png.content_hash, store.content_hash(id).unwrap());
+
+        // JPEG is lossy, so the pixels change and a genuinely new clip appears.
+        let jpeg =
+            match crate::convert::convert_for_clip(&source, crate::convert::ConvertFormat::Jpeg)
+                .unwrap()
+            {
+                crate::convert::ClipConversion::Image {
+                    width,
+                    height,
+                    rgba,
+                } => build_new_clip(ClipContent::Image { width, height, rgba }, None),
+                _ => panic!("an image clip converts to an image"),
+            };
+        assert_ne!(jpeg.content_hash, store.content_hash(id).unwrap());
+    }
+
+    #[test]
+    fn a_plain_text_conversion_of_plain_text_is_the_same_payload() {
+        let (store, _dir) = test_store();
+        let id = insert_text(&store, "Just a line of text.");
+        let source = store.clip_source(id).unwrap();
+        let plain =
+            match crate::convert::convert_for_clip(&source, crate::convert::ConvertFormat::Text)
+                .unwrap()
+            {
+                crate::convert::ClipConversion::Text(text) => text,
+                _ => panic!("a text clip converts to text"),
+            };
+        assert_eq!(plain, "Just a line of text.");
+        assert_eq!(
+            build_new_clip(ClipContent::Text(plain), None).content_hash,
+            store.content_hash(id).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_text_capture_keeps_the_words_and_drops_the_edges() {        // Recognition pads a screenshot with the blank line above and below the
         // paragraph and a trailing space on the last line; the clip should hold
         // neither, or the paste is not what was on screen.
         assert_eq!(

@@ -38,6 +38,8 @@ interface ClipPreviewOverlayProps {
   onTextCommit: (clip: ClipSummary, text: string) => void;
   /** Hands the image to the external editor; null hides the button. */
   onEditImage: (() => void) | null;
+  /** Opens the built-in isolated video / animated GIF editor; null hides the button. */
+  onEditMedia: (() => void) | null;
   /** Text size in percent, and what the footer's size buttons call. */
   textScale: number;
   onTextScale: (scale: number) => void;
@@ -84,6 +86,7 @@ export function ClipPreviewOverlay({
   animateIn,
   onTextCommit,
   onEditImage,
+  onEditMedia,
   textScale,
   onTextScale,
 }: ClipPreviewOverlayProps) {
@@ -458,21 +461,36 @@ export function ClipPreviewOverlay({
         )}
 
         {videoUrl ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-3">
-            <video
-              src={videoUrl}
-              poster={clip.thumbFile ? mediaUrl(clip.thumbFile) : undefined}
-              // A hidden secret is shown blurred and silent, with no controls to
-              // scrub into the frames it is hiding.
-              controls={!secretBlurred}
-              autoPlay={!secretBlurred}
-              loop
-              playsInline
-              muted={secretBlurred}
-              aria-label={secretBlurred ? "Video preview, hidden until revealed" : "Video preview"}
-              className={`max-h-full max-w-full rounded bg-black ${secretBlurred ? "blur-lg" : ""}`}
-            />
-          </div>
+          <>
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-3">
+              <video
+                src={videoUrl}
+                poster={clip.thumbFile ? mediaUrl(clip.thumbFile) : undefined}
+                // A hidden secret is shown blurred and silent, with no controls to
+                // scrub into the frames it is hiding.
+                controls={!secretBlurred}
+                autoPlay={!secretBlurred}
+                loop
+                playsInline
+                muted={secretBlurred}
+                aria-label={secretBlurred ? "Video preview, hidden until revealed" : "Video preview"}
+                className={`max-h-full max-w-full rounded bg-black ${secretBlurred ? "blur-lg" : ""}`}
+              />
+            </div>
+            {onEditMedia && (
+              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-edge-soft bg-panel-2 py-2 pl-3 pr-7">
+                <button
+                  type="button"
+                  onClick={onEditMedia}
+                  title="Open in the video & GIF editor"
+                  className="flex shrink-0 items-center gap-1 rounded border border-edge bg-panel px-2.5 py-1 text-[10px] text-ink-dim transition-colors hover:border-accent-dim hover:text-ink"
+                >
+                  <IconPencil className="size-3" />
+                  Edit video…
+                </button>
+              </div>
+            )}
+          </>
         ) : clipHasPreviewImage(clip) ? (
           <>
             <div className="flex min-h-0 flex-1 p-3">
@@ -614,6 +632,17 @@ export function ClipPreviewOverlay({
               >
                 <IconPlus className="size-3.5" />
               </button>
+              {onEditMedia && (
+                <button
+                  type="button"
+                  onClick={onEditMedia}
+                  title="Open in the video & GIF editor"
+                  className="flex shrink-0 items-center gap-1 rounded border border-edge bg-panel px-2 py-1 text-[10px] text-ink-dim transition-colors hover:border-accent-dim hover:text-ink"
+                >
+                  <IconPencil className="size-3" />
+                  Edit GIF…
+                </button>
+              )}
               {onEditImage && (
                 <button
                   type="button"

@@ -597,10 +597,151 @@ pub fn gif_with_cancel(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     hide_console(&mut command);
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|e| AppError::msg(format!("could not run FFmpeg: {e}")))?;
 
+    let (detail, cancelled) = drive_encoder(child, total, progress, cancel);
+    if cancelled {
+        return Err(AppError::msg(GIF_CANCELLED));
+    }
+    if !out.is_file() {
+        return Err(AppError::msg(format!(
+            "the GIF could not be written: {}",
+            first_line(&detail)
+        )));
+    }
+    progress(99);
+    Ok(())
+}
+
+/// What a video re-encode produces.
+///
+/// The set matches the media editor's export formats, so a clip can be converted
+/// from the history without opening the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoTarget {
+    Mp4,
+    Mov,
+    Webm,
+    Webp,
+    Gif,
+}
+
+impl VideoTarget {
+    /// How the target is named in a message.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mp4 => "MP4",
+            Self::Mov => "MOV",
+            Self::Webm => "WebM",
+            Self::Webp => "WebP",
+            Self::Gif => "GIF",
+        }
+    }
+
+    /// The FFmpeg container name, so the encoder does not have to guess it from a
+    /// temporary file's extension.
+    const fn container(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Mov => "mov",
+            Self::Webm => "webm",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+        }
+    }
+
+    /// The encoder and quality arguments, minus the input and the output path.
+    fn output_args(self, fps: u32, width: u32) -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        match self {
+            // H.264 and AAC: what every player, chat window and phone reads.
+            Self::Mp4 | Self::Mov => args.extend(
+                [
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                ]
+                .map(str::to_string),
+            ),
+            // VP9 and Opus, the pair a browser plays without a plugin.
+            Self::Webm => args.extend(
+                [
+                    "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-c:a",
+                    "libopus", "-b:a", "96k",
+                ]
+                .map(str::to_string),
+            ),
+            // Animated WebP has no audio track to carry.
+            Self::Webp => args.extend(
+                ["-c:v", "libwebp_anim", "-loop", "0", "-q:v", "70", "-an"].map(str::to_string),
+            ),
+            // The same palette pass Export as GIF uses, at the settings' rate.
+            Self::Gif => {
+                args.push("-vf".into());
+                args.push(gif_filters(fps, width));
+                args.extend(["-loop", "0"].map(str::to_string));
+            }
+        }
+        args
+    }
+}
+
+/// Re-encodes a video or animated GIF into another container.
+///
+/// Cancelling stops the encoder mid-file; the caller deletes whatever was half
+/// written, which is why the output path is the caller's temporary file.
+pub fn reencode_with_cancel(
+    ffmpeg: &Path,
+    source: &Path,
+    out: &Path,
+    target: VideoTarget,
+    fps: u32,
+    width: u32,
+    progress: &dyn Fn(u8),
+    cancel: Option<&AtomicBool>,
+) -> Result<()> {
+    let total = duration_of(ffmpeg, source).unwrap_or(0.0);
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(source)
+        .args(target.output_args(fps, width))
+        .args(["-progress", "pipe:1", "-nostats", "-f", target.container()])
+        .arg(out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_console(&mut command);
+    let child = command
+        .spawn()
+        .map_err(|e| AppError::msg(format!("could not run FFmpeg: {e}")))?;
+
+    let (detail, cancelled) = drive_encoder(child, total, progress, cancel);
+    if cancelled {
+        return Err(AppError::msg(format!("{} conversion cancelled", target.label())));
+    }
+    if !out.is_file() {
+        return Err(AppError::msg(format!(
+            "the {} could not be written: {}",
+            target.label(),
+            first_line(&detail)
+        )));
+    }
+    progress(99);
+    Ok(())
+}
+
+/// Reads an encoder's progress, stopping it when asked.
+///
+/// Returns its error output and whether the user cancelled. Shared with the GIF
+/// export so both conversions report and stop the same way.
+fn drive_encoder(
+    mut child: Child,
+    total: f64,
+    progress: &dyn Fn(u8),
+    cancel: Option<&AtomicBool>,
+) -> (String, bool) {
     // Drained on its own thread: a pipe nobody reads fills up and stalls the encoder.
     let errors = child.stderr.take().map(|mut pipe| {
         std::thread::spawn(move || {
@@ -613,8 +754,7 @@ pub fn gif_with_cancel(
     let stopped = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
     let mut last = u8::MAX;
     if let Some(stdout) = child.stdout.take() {
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(stdout).lines().map_while(|line| line.ok()) {
+        for line in BufReader::new(stdout).lines().map_while(|line| line.ok()) {
             if stopped() {
                 let _ = child.kill();
                 break;
@@ -634,23 +774,11 @@ pub fn gif_with_cancel(
         }
     }
 
-    let status = child
-        .wait()
-        .map_err(|e| AppError::msg(format!("could not finish the GIF: {e}")))?;
-    if stopped() {
-        return Err(AppError::msg(GIF_CANCELLED));
-    }
-    if !status.success() || !out.is_file() {
-        let detail = errors
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_default();
-        return Err(AppError::msg(format!(
-            "the GIF could not be written: {}",
-            first_line(&detail)
-        )));
-    }
-    progress(99);
-    Ok(())
+    let _ = child.wait();
+    let detail = errors
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    (detail, stopped())
 }
 
 /// Runtime of a media file in seconds, read from FFmpeg's own report on it.

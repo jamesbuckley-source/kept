@@ -173,6 +173,10 @@ pub struct ClipSummary {
     /// True when a text clip carries HTML/RTF captured next to its plain text, so
     /// "Save styled copy…" is worth offering.
     pub has_rich: bool,
+    /// The formats this clip can be rewritten as, in menu order. Decided here so
+    /// the interface never offers a conversion that would fail; empty for a clip
+    /// whose payload no writer understands, such as a folder of mixed files.
+    pub convert_targets: Vec<String>,
 }
 
 /// A summary plus the payload needed to actually use the clip.

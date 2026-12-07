@@ -1,6 +1,6 @@
 [package]
 name = "kept"
-version = "1.4.0"
+version = "1.5.0"
 description = "Advanced clipboard management and utilities, with local storage"
 authors = ["Kept"]
 edition = "2024"
@@ -57,7 +57,32 @@ zeroize = { version = "1", features = ["derive"] }
 hex = "0.4"
 base64 = "0.22"
 
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# The extra codecs are what "Convert to…" writes: a clip can leave as WebP, GIF,
+# BMP, ICO or TIFF as well as the PNG and JPEG the app already stored.
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+  "gif",
+  "bmp",
+  "ico",
+  "tiff",
+] }
+
+# Document conversion for "Convert to…". All pure Rust, so the installer stays a
+# single self-contained exe: no Pandoc, no LibreOffice, no LaTeX.
+#
+# `printpdf` writes the PDFs. Its default `html` feature pulls in a browser-grade
+# layout engine (azul-layout, rust-fontconfig) that would add megabytes and a
+# system font lookup; the text-layout feature is all a document needs.
+printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
+# Word documents. Reuses the `zip` crate already in the tree.
+docx-rs = { version = "0.4", default-features = false }
+# Rich clipboard HTML becomes Markdown, so a copied web page keeps its headings,
+# lists and links instead of flattening to plain text.
+htmd = "0.7"
+# One Markdown parse feeds the PDF, Word, HTML and plain-text writers.
+pulldown-cmark = { version = "0.13", default-features = false }
 # QR decoding for clipboard pictures and the "Capture QR code" tool. Pure Rust,
 # so every port gets the same decoder with nothing extra to install.
 rqrr = "0.9"
