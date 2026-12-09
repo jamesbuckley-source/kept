@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { AnimatedImage } from "./AnimatedImage";
 import { ColorSwatch, displayHex, hslLabel, rgbLabel } from "./ColorSwatch";
-import { IconClose, IconCopy, IconExternal, IconMinus, IconPlus } from "./icons";
+import { IconClose, IconCopy, IconExternal, IconMinus, IconPin, IconPlus } from "./icons";
 import { clipFullImageUrl, clipLabel, clipMotionUrl } from "../lib/format";
 import { renderMarkdown } from "../lib/markdown";
 import { copyText, errorMessage, getClip, mediaUrl, openPath, openUrl } from "../lib/ipc";
@@ -37,6 +37,8 @@ export function StickyClipWindow({ id }: { id: number | null }) {
   const [dragging, setDragging] = useState(false);
   const [animateZoom, setAnimateZoom] = useState(false);
   const [hovered, setHovered] = useState(false);
+  /** Sticky windows open on top; the title bar pin turns that off and on. */
+  const [pinned, setPinned] = useState(true);
   /** Markdown opens rendered; the toggle keeps the source one click away. */
   const [rendered, setRendered] = useState(true);
   const { settings } = useSettings();
@@ -90,6 +92,26 @@ export function StickyClipWindow({ id }: { id: number | null }) {
       .close()
       .catch((cause) => setError(errorMessage(cause)));
   }, []);
+
+  // The window is created on top; reading the real state keeps the button honest
+  // if anything else has changed the window's z-order since.
+  useEffect(() => {
+    getCurrentWindow()
+      .isAlwaysOnTop()
+      .then(setPinned)
+      .catch(() => undefined);
+  }, []);
+
+  const togglePinned = useCallback(() => {
+    const next = !pinned;
+    setPinned(next);
+    getCurrentWindow()
+      .setAlwaysOnTop(next)
+      .catch((cause) => {
+        setPinned(!next);
+        setError(errorMessage(cause));
+      });
+  }, [pinned]);
 
   const stepZoom = useCallback((direction: number) => {
     setAnimateZoom(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -221,6 +243,18 @@ export function StickyClipWindow({ id }: { id: number | null }) {
             {notice}
           </span>
         )}
+        <button
+          type="button"
+          onClick={togglePinned}
+          aria-pressed={pinned}
+          aria-label={pinned ? "Unpin from always on top" : "Pin always on top"}
+          title={pinned ? "Unpin from always on top" : "Pin always on top"}
+          className={`flex size-6 shrink-0 items-center justify-center rounded transition-colors ${
+            pinned ? "bg-warn/20 text-warn" : "text-ink-dim hover:bg-panel-3 hover:text-ink"
+          }`}
+        >
+          <IconPin className="size-3.5" filled={pinned} />
+        </button>
         <button
           type="button"
           onClick={close}

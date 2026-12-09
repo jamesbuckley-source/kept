@@ -1,3 +1,13 @@
+## Pin a sticky clip on top, or let it go
+
+A sticky clip's title bar now carries a pin. It starts filled, because a sticky opens on top of
+everything else; click it and the window behaves like any other, so a note can sit behind the page you
+are working in without being closed. Click it again to bring the note back to the front of the stack.
+
+The pin belongs to the window rather than to the app: each sticky remembers its own state, and
+changing *Settings → Window → Always on top* for the main window no longer drags the stickies along
+with it.
+
 ## A video and GIF editor of its own
 
 Video and animated GIF clips now open in an editor that runs as a separate process — **Edit video…**

@@ -762,6 +762,10 @@ Markdown opens rendered with a **Plain**/**Markdown** toggle, links open in the 
 loop. The window follows the clip as it changes — locking the vault blanks its media, an edit shows
 the new text — and opening the same clip again raises the window already on screen.
 
+The pin in the sticky's title bar turns *always on top* off and on for that one window, so a note can
+be dropped behind your work without closing it. Each sticky keeps its own pin: changing *Settings →
+Window → Always on top* for the main window leaves the stickies as they were.
+
 | | |
 |---|---|
 | ![Sticky image](docs/screenshots/sticky-image.png) | ![Sticky note](docs/screenshots/sticky-markdown.png) |

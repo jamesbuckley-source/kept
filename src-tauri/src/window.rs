@@ -1166,11 +1166,14 @@ pub fn set_taskbar_visibility<R: Runtime>(app: &AppHandle<R>, show: bool) {
     }
 }
 
-/// Applies the user's z-order preference to app windows; sticky clips stay on top.
+/// Applies the user's z-order preference to app windows. Sticky clips are left
+/// alone: each one carries its own pin, set from its title bar.
 pub fn set_always_on_top<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
     for (label, window) in app.webview_windows() {
-        let keep_on_top = enabled || label.starts_with(STICKY_PREFIX);
-        if let Err(e) = window.set_always_on_top(keep_on_top) {
+        if label.starts_with(STICKY_PREFIX) {
+            continue;
+        }
+        if let Err(e) = window.set_always_on_top(enabled) {
             log::warn!("could not change always-on-top for {label}: {e}");
         }
     }
