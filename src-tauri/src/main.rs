@@ -16,6 +16,12 @@ fn main() {
             kept_lib::run_media_editor(std::path::Path::new(&manifest), context);
             return;
         }
+        if arg == "--sticky-host"
+            && let Some(manifest) = args.next()
+        {
+            kept_lib::run_sticky_host(std::path::Path::new(&manifest), context);
+            return;
+        }
     }
     kept_lib::run(context);
 }

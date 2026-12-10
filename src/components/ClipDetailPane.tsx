@@ -1163,6 +1163,26 @@ export function ClipDetailPane({
                   </li>
                 ))}
               </ul>
+              {clip.imagePath && (
+                <div className="mt-1.5 flex items-center gap-1 rounded bg-panel-2 px-2 py-1">
+                  <span
+                    data-selectable
+                    title={clip.imagePath}
+                    className="min-w-0 flex-1 break-all font-mono text-[10px] leading-relaxed text-ink-faint"
+                  >
+                    {clip.imagePath}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onCopyPath(clip)}
+                    title="Copy QR code image path"
+                    aria-label="Copy QR code image path"
+                    className="flex shrink-0 items-center justify-center rounded p-0.5 text-ink-faint transition-colors hover:bg-panel-3 hover:text-ink"
+                  >
+                    <IconCopy className="size-3" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

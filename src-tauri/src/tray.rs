@@ -191,7 +191,7 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             crate::paste::capture_foreground(window::own_window_handle(app));
             window::show(app);
         }
-        ID_NEW_CLIP => window::show_add_clip(app),
+        ID_NEW_CLIP => window::show_add_clip(app, None),
         ID_CAPTURE_REGION => crate::commands::run_capture_shortcut(app, CaptureAction::Region),
         ID_CAPTURE_WINDOW => crate::commands::run_capture_shortcut(app, CaptureAction::Window),
         ID_CAPTURE_SCREEN => crate::commands::run_capture_shortcut(app, CaptureAction::Screen),

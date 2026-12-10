@@ -4,7 +4,49 @@
 //! same on the others. It is used in two places: the clipboard watcher reads any
 //! picture it stores, and the "Capture QR code" tool reads a region of the screen.
 
+use qrcode::{Color as QrColor, QrCode};
 use rqrr::PreparedImage;
+
+/// Encodes `payload` as a high-contrast black-on-white QR code and returns its
+/// dimensions and row-major RGBA pixel buffer (`(width, height, rgba)`).
+///
+/// Uses a 4-module quiet zone and scales modules cleanly so the resulting image
+/// is crisp at display size and reliably decodable by phone cameras and `rqrr`.
+pub fn encode_rgba(payload: &str) -> Result<(usize, usize, Vec<u8>), String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return Err("cannot create a QR code from empty text".into());
+    }
+    let code = QrCode::new(trimmed.as_bytes())
+        .map_err(|e| format!("could not encode QR code: {e}"))?;
+    let modules = code.to_colors();
+    let side = code.width();
+    // Aim for a crisp ~384–512px square regardless of QR version.
+    let scale = (384 / (side + 8)).clamp(4, 12);
+    let quiet = 4 * scale;
+    let size = side * scale + quiet * 2;
+    let mut rgba = vec![255u8; size * size * 4];
+    for my in 0..side {
+        for mx in 0..side {
+            if modules[my * side + mx] != QrColor::Dark {
+                continue;
+            }
+            let x0 = quiet + mx * scale;
+            let y0 = quiet + my * scale;
+            for dy in 0..scale {
+                let row = (y0 + dy) * size;
+                for dx in 0..scale {
+                    let at = (row + x0 + dx) * 4;
+                    rgba[at] = 0;
+                    rgba[at + 1] = 0;
+                    rgba[at + 2] = 0;
+                    rgba[at + 3] = 255;
+                }
+            }
+        }
+    }
+    Ok((size, size, rgba))
+}
 
 /// Reads every QR code in a row-major RGBA picture.
 ///
@@ -191,5 +233,15 @@ mod tests {
         assert_eq!(web_target("12345"), None);
         assert_eq!(web_target(".com"), None);
         assert_eq!(web_target("example.c om"), None);
+    }
+
+    #[test]
+    fn encodes_a_link_that_decodes_back_to_itself() {
+        let url = "https://kept.app/docs/qr?ref=test";
+        let (w, h, rgba) = encode_rgba(url).expect("encode qr");
+        assert_eq!(w, h);
+        assert!(w >= 200);
+        assert_eq!(decode_rgba(&rgba, w, h), vec![url.to_string()]);
+        assert!(encode_rgba("   ").is_err());
     }
 }

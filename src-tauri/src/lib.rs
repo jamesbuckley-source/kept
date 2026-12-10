@@ -54,6 +54,8 @@ mod search;
 mod secrets;
 mod settings;
 mod sound;
+mod sticky_app;
+mod sticky_bridge;
 mod storage;
 mod stitch;
 mod themes;
@@ -99,6 +101,11 @@ pub fn context() -> tauri::Context<tauri::Wry> {
 /// Entry point for the isolated media-editor child process (`kept --media-editor <manifest>`).
 pub fn run_media_editor(manifest_path: &std::path::Path, context: tauri::Context<tauri::Wry>) {
     media_editor_app::run(manifest_path, context);
+}
+
+/// Entry point for the isolated sticky-window host process (`kept --sticky-host <manifest>`).
+pub fn run_sticky_host(manifest_path: &std::path::Path, context: tauri::Context<tauri::Wry>) {
+    sticky_app::run(manifest_path, context);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -285,6 +292,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             commands::set_collection_archived,
             commands::copy_ocr_text,
             commands::clip_qr,
+            commands::create_qr_code,
             commands::keptcraft_release,
             commands::install_keptcraft,
             commands::themes_list,
@@ -535,7 +543,7 @@ fn on_shortcut(app: &tauri::AppHandle, shortcut: &Shortcut, event: ShortcutEvent
     // A shortcut of its own for the small New clip window, for people who write
     // clips by hand often enough that the toolbar button is a detour.
     if hotkey::is_new_clip(shortcut, &settings) {
-        window::show_add_clip(app);
+        window::show_add_clip(app, None);
         return;
     }
     // The paste stack pastes into another application, so only a global shortcut
@@ -666,7 +674,7 @@ pub(crate) fn serve_media(
 ///
 /// Only the first range of a multi-range request is honoured: the media scheme
 /// serves local files, and players ask for one range at a time.
-fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
+pub(crate) fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
     if total == 0 {
         return None;
     }
@@ -698,7 +706,7 @@ fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
 ///
 /// A `<video>` element refuses bytes labelled as an image, so the animation and
 /// video assets each get their own type rather than the PNG default.
-fn media_content_type(name: &str) -> &'static str {
+pub(crate) fn media_content_type(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".gif") {
         "image/gif"

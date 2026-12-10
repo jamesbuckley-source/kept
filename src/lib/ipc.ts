@@ -271,6 +271,10 @@ export function clipQr(id: number): Promise<ScannedCode[]> {
   return invoke<ScannedCode[]>("clip_qr", { id });
 }
 
+export function createQrCode(id: number): Promise<number> {
+  return invoke<number>("create_qr_code", { id });
+}
+
 /** The macOS privacy grants the capture and paste features need. */
 export interface MacosPermissions {
   macos: boolean;
@@ -787,8 +791,8 @@ export function openWhatsNewWindow(): Promise<void> {
 }
 
 /** Opens the small window used to type a new clip. */
-export function openAddClipWindow(): Promise<void> {
-  return invoke("open_add_clip_window");
+export function openAddClipWindow(id?: number): Promise<void> {
+  return invoke("open_add_clip_window", { id: id ?? null });
 }
 
 /** Opens a stored clip in its own always-on-top window. */

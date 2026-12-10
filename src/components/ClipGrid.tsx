@@ -1,9 +1,9 @@
+import { useRef, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { clipAction, type ClipAction } from "../lib/actions";
 import { formatRelative, clipBadgeClass, clipImageUrl, clipFileImageUrl, clipLabel, clipMotionUrl, clipHasPreviewImage } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import type { DragEvent as ReactDragEvent } from "react";
 import type { ClipSummary } from "../lib/types";
+import { BackToTopButton } from "./BackToTopButton";
 import { ClipActionButton } from "./ClipActionButton";
 import { AnimatedImage } from "./AnimatedImage";
 import { clipRowId } from "./ClipList";
@@ -418,6 +418,8 @@ export function ClipGrid({
   showContent = true,
   showNotes = true,
 }: ClipGridProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
   if (!loading && items.length === 0) {
     return (
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
@@ -431,48 +433,52 @@ export function ClipGrid({
   const { minWidth } = geometry(scale);
 
   return (
-    <div
-      role="listbox"
-      aria-label="Clipboard history"
-      aria-activedescendant={selectedId ? clipRowId(selectedId) : undefined}
-      className="min-w-0 flex-1 overflow-y-auto p-2"
-    >
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
-        className="grid gap-2"
-        // Runtime value, so it cannot be a Tailwind class.
-        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}
+        ref={scrollRef}
+        role="listbox"
+        aria-label="Clipboard history"
+        aria-activedescendant={selectedId ? clipRowId(selectedId) : undefined}
+        className="min-w-0 flex-1 overflow-y-auto p-2"
       >
-        {items.map((clip, index) => (
-          <Card
-            key={clip.id}
-            clip={clip}
-            slot={index < 9 ? index + 1 : undefined}
-            selected={clip.id === selectedId}
-            multi={selectedIds.includes(clip.id)}
-            now={now}
-            scale={scale}
-            tagColors={tagColors}
-            onSelect={(modifiers) => onSelect(clip.id, modifiers)}
-            onActivate={() => onActivate(clip)}
-            onCopy={() => onCopy(clip)}
-            onAddToStack={() => onAddToStack(clip)}
-            onCopyText={() => onCopyText(clip)}
-            onEditImage={onEditImage ? () => onEditImage(clip) : null}
-            onContextMenu={(event) => onContextMenu(clip, event)}
-            onTogglePin={() => onTogglePin(clip)}
-            onDelete={() => onDelete(clip)}
-            onRunAction={onRunAction}
-            onPrefetch={() => onPrefetch(clip)}
-            onDragStart={(event) => onDragStart(clip, event)}
-            showContent={showContent}
-            showNotes={showNotes}
-          />
-        ))}
-      </div>
+        <div
+          className="grid gap-2"
+          // Runtime value, so it cannot be a Tailwind class.
+          style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}
+        >
+          {items.map((clip, index) => (
+            <Card
+              key={clip.id}
+              clip={clip}
+              slot={index < 9 ? index + 1 : undefined}
+              selected={clip.id === selectedId}
+              multi={selectedIds.includes(clip.id)}
+              now={now}
+              scale={scale}
+              tagColors={tagColors}
+              onSelect={(modifiers) => onSelect(clip.id, modifiers)}
+              onActivate={() => onActivate(clip)}
+              onCopy={() => onCopy(clip)}
+              onAddToStack={() => onAddToStack(clip)}
+              onCopyText={() => onCopyText(clip)}
+              onEditImage={onEditImage ? () => onEditImage(clip) : null}
+              onContextMenu={(event) => onContextMenu(clip, event)}
+              onTogglePin={() => onTogglePin(clip)}
+              onDelete={() => onDelete(clip)}
+              onRunAction={onRunAction}
+              onPrefetch={() => onPrefetch(clip)}
+              onDragStart={(event) => onDragStart(clip, event)}
+              showContent={showContent}
+              showNotes={showNotes}
+            />
+          ))}
+        </div>
 
-      {loading && (
-        <p className="px-3 py-4 text-center text-[11px] text-ink-faint">Loading…</p>
-      )}
+        {loading && (
+          <p className="px-3 py-4 text-center text-[11px] text-ink-faint">Loading…</p>
+        )}
+      </div>
+      <BackToTopButton scrollRef={scrollRef} itemCount={items.length} />
     </div>
   );
 }

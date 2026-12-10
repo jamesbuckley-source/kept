@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { createTextClip, errorMessage, setClipText } from "../lib/ipc";
+import { createTextClip, deleteClip, errorMessage, getClip, setClipText } from "../lib/ipc";
 import { isMac } from "../lib/platform";
+import { IconTrash } from "./icons";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 
 /** How long typing has to pause before the draft is written to the history. */
@@ -10,14 +12,23 @@ const AUTO_SAVE_DELAY_MS = 500;
 
 type SaveStatus = "idle" | "saving" | "saved" | "seeded";
 
+function initialClipId(): number | null {
+  const raw = new URLSearchParams(window.location.search).get("id");
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 /**
- * The body of the standalone "Add Clip Note" window.
+ * The body of the standalone "Add / Edit Clip Note" window.
  *
  * It saves as it goes: the first pause after typing becomes a clip, and later
  * pauses rewrite that same clip, so closing the window is never a way to lose a
- * draft. "New" starts another clip in the same window, and "Copy as new" branches:
- * the clip already written stays as it is and the next edit becomes a separate
- * clip seeded with the same text.
+ * draft. When opened with an existing clip id (from the Clip notes view), it loads
+ * that note in edit mode so it can be edited further or deleted. "New" starts
+ * another clip in the same window, and "Copy as new" branches: the clip already
+ * written stays as it is and the next edit becomes a separate clip seeded with
+ * the same text.
  *
  * A clip whose text already exists is never rewritten. Auto-save notices the
  * de-duplicated insert and stops, rather than editing a row the user did not
@@ -28,9 +39,11 @@ export function AddClipForm() {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [editingId, setEditingId] = useState<number | null>(initialClipId);
+  const [loading, setLoading] = useState(editingId !== null);
 
   /** The clip this editing session writes to, once one has been created. */
-  const savedId = useRef<number | null>(null);
+  const savedId = useRef<number | null>(editingId);
   /** What that clip holds right now, so unchanged text costs no write. */
   const lastSaved = useRef("");
   /** Text a "Copy as new" branch starts from; a no-op until it is edited. */
@@ -39,9 +52,77 @@ export function AddClipForm() {
   const latest = useRef("");
   /** Serialises saves so an older write can never land after a newer one. */
   const queued = useRef<Promise<void>>(Promise.resolve());
+  /** Set when the user deletes this draft so blur/timers cannot recreate it. */
+  const deleting = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadExisting = useCallback(async (id: number | null) => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    deleting.current = false;
+    seedText.current = null;
+    setError(null);
+    if (id === null) {
+      savedId.current = null;
+      lastSaved.current = "";
+      latest.current = "";
+      setEditingId(null);
+      setText("");
+      setStatus("idle");
+      setLoading(false);
+      areaRef.current?.focus();
+      return;
+    }
+    setLoading(true);
+    setEditingId(id);
+    try {
+      const detail = await getClip(id);
+      const body = detail.text ?? detail.preview ?? "";
+      savedId.current = id;
+      lastSaved.current = body;
+      latest.current = body;
+      setText(body);
+      setStatus("saved");
+    } catch (e) {
+      savedId.current = null;
+      setEditingId(null);
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+      areaRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    const startId = initialClipId();
+    if (startId !== null) {
+      void loadExisting(startId);
+    }
+  }, [loadExisting]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    listen<number | null>("add-clip:load", (event) => {
+      if (!active) return;
+      void loadExisting(event.payload ?? null);
+    })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [loadExisting]);
 
   const writeDraft = useCallback(async () => {
     while (true) {
+      if (deleting.current) return;
       const value = latest.current;
       if (!value.trim()) return;
       if (seedText.current !== null) {
@@ -81,15 +162,21 @@ export function AddClipForm() {
 
   useEffect(() => {
     latest.current = text;
+    if (deleting.current) return;
     if (!text.trim() || text === lastSaved.current) return;
     if (seedText.current !== null && text === seedText.current) return;
     const timer = setTimeout(() => {
+      timerRef.current = null;
       flush().catch((e: unknown) => {
         setStatus("idle");
         setError(errorMessage(e));
       });
     }, AUTO_SAVE_DELAY_MS);
-    return () => clearTimeout(timer);
+    timerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (timerRef.current === timer) timerRef.current = null;
+    };
   }, [text, flush]);
 
   const startNew = async () => {
@@ -103,6 +190,7 @@ export function AddClipForm() {
     lastSaved.current = "";
     seedText.current = null;
     latest.current = "";
+    setEditingId(null);
     setText("");
     setStatus("idle");
     setError(null);
@@ -125,6 +213,7 @@ export function AddClipForm() {
     seedText.current = latest.current;
     savedId.current = null;
     lastSaved.current = "";
+    setEditingId(null);
     setStatus("seeded");
     setError(null);
     areaRef.current?.focus();
@@ -139,6 +228,25 @@ export function AddClipForm() {
     }
   };
 
+  const remove = async () => {
+    deleting.current = true;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    try {
+      await queued.current;
+      if (savedId.current !== null) {
+        await deleteClip(savedId.current);
+        savedId.current = null;
+      }
+      await getCurrentWindow().close();
+    } catch (e) {
+      deleting.current = false;
+      setError(errorMessage(e));
+    }
+  };
+
   const statusText =
     status === "saving"
       ? "Saving…"
@@ -148,10 +256,14 @@ export function AddClipForm() {
           ? "Copied as a new draft — the next edit saves a separate clip"
           : "Auto-saves as you type";
 
+  const isEditMode = editingId !== null;
+
   return (
     <div className="flex h-full flex-col bg-panel">
       <header className="shrink-0 border-b border-edge px-3 py-2">
-        <h1 className="text-[13px] font-semibold text-ink">Add Clip Note</h1>
+        <h1 className="text-[13px] font-semibold text-ink">
+          {isEditMode ? "Edit Clip Note" : "Add Clip Note"}
+        </h1>
         <p className="mt-0.5 text-[11px] text-ink-faint">
           Markdown formatting is saved as Markdown; everything else stays plain text. Notes are
           kept forever in Utilities ▸ Clip notes.
@@ -167,6 +279,7 @@ export function AddClipForm() {
       <textarea
         ref={areaRef}
         autoFocus
+        disabled={loading}
         value={text}
         onChange={(event) => {
           setText(event.target.value);
@@ -201,6 +314,16 @@ export function AddClipForm() {
           {statusText}
           <span className="ml-1.5">{isMac ? "⌘⏎ to finish" : "Ctrl+Enter to finish"}</span>
         </span>
+        <button
+          type="button"
+          onClick={() => void remove()}
+          title="Delete note"
+          aria-label="Delete note"
+          disabled={!text.trim() && savedId.current === null}
+          className="flex items-center justify-center rounded border border-edge bg-panel-2 p-1.5 text-ink-dim transition-colors hover:border-danger/40 hover:bg-danger/15 hover:text-danger disabled:opacity-50"
+        >
+          <IconTrash className="size-3.5" />
+        </button>
         <button
           type="button"
           onClick={() => void startNew()}

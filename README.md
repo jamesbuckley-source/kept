@@ -525,7 +525,9 @@ clip on every save, including ShotCraft's habit of writing a new file each time.
 
 **QR codes.** Any picture in the history is read on demand: a clip holding a code shows its payload
 in the preview pane with an **Open link** button when the payload is an address, and nothing is
-stored for it, so old clips are read the same way as new ones.
+stored for it, so old clips are read the same way as new ones. Right-clicking any hyperlink clip
+also offers **Create QR Code**, which generates a QR code PNG, adds it to your history, and opens
+it in the preview pane with its file path directly below the QR code for easy copy/paste.
 
 ## Appearance
 
@@ -618,7 +620,9 @@ stays crisp. The layout fills the window at every scale — zoomed elements reso
 percentages against an already-divided containing block, so nothing else may compensate.
 
 In card view the grid takes the detail pane's width, so more columns fit; switch back to List to
-edit tags and collections.
+edit tags and collections. In both list and card views, scrolling past the first half-page reveals
+a circular **Back to Top** button with an up arrow at the bottom-right to jump straight back to
+the top of the list.
 
 ## Colors
 
@@ -765,6 +769,10 @@ the new text — and opening the same clip again raises the window already on sc
 The pin in the sticky's title bar turns *always on top* off and on for that one window, so a note can
 be dropped behind your work without closing it. Each sticky keeps its own pin: changing *Settings →
 Window → Always on top* for the main window leaves the stickies as they were.
+
+All sticky windows share a single isolated **`KeptSticky`** process separate from the main Kept app.
+Opening more stickies reuses that process, closing the last sticky window exits it cleanly, and
+stickied notes stay on screen even if you quit Kept (restarting Kept reconnects automatically).
 
 | | |
 |---|---|
@@ -951,13 +959,15 @@ hidden is already on screen when you bring it back. The text of the
 link is still stored, so it stays searchable with `type:url` and keeps its *Open link* action. A
 sentence that merely mentions an address is left alone.
 
-## Add a clip note
+## Add or edit a clip note
 
 **Add clip** in the toolbar opens a small **New clip** window: type or paste the text, optionally
 with the Markdown buttons. It **auto-saves as you type** — the first pause becomes a clip and later
-pauses rewrite it — so closing the window never loses the draft. **New** keeps that clip and starts
-another in the same window; **Copy as new** leaves the clip as it is and continues from the same text,
-with the next edit becoming a separate clip; **Done** or `Ctrl+Enter` closes. The text is stored
+pauses rewrite it — so closing the window never loses the draft. Clicking an existing note in
+*Utilities → Clip notes* opens it in the same window in **Edit Clip Note** mode. The bottom row
+carries an icon-only **Delete** button (removes the note and closes the window), **New** (keeps that
+clip and starts another), **Copy as new** (leaves the clip as it is and continues from the same text,
+with the next edit becoming a separate clip), and **Done** (`Ctrl+Enter`). The text is stored
 without touching the clipboard, so the watcher never sees it and no second row appears. Whether it is
 Markdown is decided when it is saved — a heading, fence, quote, list, table, link or paired emphasis
 earns a **Markdown** badge and a `type:markdown` filter.

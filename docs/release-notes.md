@@ -1,3 +1,30 @@
+## Sticky clips now run in their own `KeptSticky` process
+
+All sticky clip windows now share a single isolated **`KeptSticky`** process separate from the main
+Kept application. Opening more sticky clips reuses that one process, closing the last sticky window
+exits it cleanly, and quitting Kept leaves your stickied notes right on screen until you close them.
+When Kept starts back up, it automatically reconnects to the running `KeptSticky` process so new
+stickies join the same process and live edits stay in sync.
+
+## Create a QR code from any hyperlink clip
+
+Right-click any link clip and choose **Create QR Code** to generate a crisp, scannable QR code PNG
+and add it straight to your clip list. Kept selects the new clip and opens it in the right-hand
+properties panel with the decoded link and the image's file path directly below it for one-click
+copy/paste.
+
+## Edit and delete clip notes from the note editor
+
+Clicking a clip note in *Utilities → Clip notes* now opens it in the standalone **Edit Clip Note**
+window so you can keep editing with the Markdown toolbar and auto-save. A new icon-only **Delete**
+button in the bottom row removes the note and closes the window cleanly.
+
+## Back to Top button in clip lists and grids
+
+When scrolling past the first half-page of clips in either list or card view, a small circular
+**Back to Top** button with an up arrow appears at the bottom-right of the clip viewport so you can
+jump back to the top in one click.
+
 ## Pin a sticky clip on top, or let it go
 
 A sticky clip's title bar now carries a pin. It starts filled, because a sticky opens on top of

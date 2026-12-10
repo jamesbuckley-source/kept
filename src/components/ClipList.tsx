@@ -1,9 +1,9 @@
+import { useRef, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { clipAction, type ClipAction } from "../lib/actions";
 import { formatRelative, describeClip, clipBadgeClass, clipImageUrl, clipFileImageUrl, clipLabel, clipName, leafName, clipMotionUrl, clipHasPreviewImage } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import type { DragEvent as ReactDragEvent } from "react";
 import type { ClipSummary } from "../lib/types";
+import { BackToTopButton } from "./BackToTopButton";
 import { ClipActionButton } from "./ClipActionButton";
 import { AnimatedImage } from "./AnimatedImage";
 import { ColorSwatch } from "./ColorSwatch";
@@ -374,6 +374,8 @@ export function ClipList({
   showContent = true,
   showNotes = true,
 }: ClipListProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
   if (!loading && items.length === 0) {
     return (
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
@@ -385,40 +387,44 @@ export function ClipList({
   }
 
   return (
-    <div
-      role="listbox"
-      aria-label="Clipboard history"
-      aria-activedescendant={selectedId ? clipRowId(selectedId) : undefined}
-      className="min-w-0 flex-1 divide-y divide-edge-soft overflow-y-auto"
-    >
-      {items.map((clip, index) => (
-        <ClipRow
-          key={clip.id}
-          clip={clip}
-          slot={index < 9 ? index + 1 : undefined}
-          selected={clip.id === selectedId}
-          multi={selectedIds.includes(clip.id)}
-          now={now}
-          tagColors={tagColors}
-          onSelect={(modifiers) => onSelect(clip.id, modifiers)}
-          onActivate={() => onActivate(clip)}
-          onCopy={() => onCopy(clip)}
-          onAddToStack={() => onAddToStack(clip)}
-          onEditImage={onEditImage ? () => onEditImage(clip) : null}
-          onContextMenu={(event) => onContextMenu(clip, event)}
-          onTogglePin={() => onTogglePin(clip)}
-          onDelete={() => onDelete(clip)}
-          onRunAction={onRunAction}
-          onPrefetch={() => onPrefetch(clip)}
-          onDragStart={(event) => onDragStart(clip, event)}
-          showContent={showContent}
-          showNotes={showNotes}
-        />
-      ))}
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        role="listbox"
+        aria-label="Clipboard history"
+        aria-activedescendant={selectedId ? clipRowId(selectedId) : undefined}
+        className="min-w-0 flex-1 divide-y divide-edge-soft overflow-y-auto"
+      >
+        {items.map((clip, index) => (
+          <ClipRow
+            key={clip.id}
+            clip={clip}
+            slot={index < 9 ? index + 1 : undefined}
+            selected={clip.id === selectedId}
+            multi={selectedIds.includes(clip.id)}
+            now={now}
+            tagColors={tagColors}
+            onSelect={(modifiers) => onSelect(clip.id, modifiers)}
+            onActivate={() => onActivate(clip)}
+            onCopy={() => onCopy(clip)}
+            onAddToStack={() => onAddToStack(clip)}
+            onEditImage={onEditImage ? () => onEditImage(clip) : null}
+            onContextMenu={(event) => onContextMenu(clip, event)}
+            onTogglePin={() => onTogglePin(clip)}
+            onDelete={() => onDelete(clip)}
+            onRunAction={onRunAction}
+            onPrefetch={() => onPrefetch(clip)}
+            onDragStart={(event) => onDragStart(clip, event)}
+            showContent={showContent}
+            showNotes={showNotes}
+          />
+        ))}
 
-      {loading && (
-        <p className="px-3 py-4 text-center text-[11px] text-ink-faint">Loading…</p>
-      )}
+        {loading && (
+          <p className="px-3 py-4 text-center text-[11px] text-ink-faint">Loading…</p>
+        )}
+      </div>
+      <BackToTopButton scrollRef={scrollRef} itemCount={items.length} />
     </div>
   );
 }

@@ -414,6 +414,38 @@ pub fn clip_qr(state: State<'_, AppState>, id: i64) -> Result<Vec<ScannedCode>> 
         .collect())
 }
 
+/// Generates a QR code image from a text/link clip and files it as a new image clip.
+///
+/// Returns the created (or deduplicated existing) clip's ID so the frontend can
+/// select it immediately in the list and properties pane.
+#[tauri::command]
+pub fn create_qr_code(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<i64> {
+    let text = state
+        .store
+        .text_content(id)?
+        .ok_or_else(|| AppError::msg("that clip has no text to encode as a QR code"))?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::msg("cannot create a QR code from empty text"));
+    }
+    let (width, height, rgba) =
+        crate::qr::encode_rgba(trimmed).map_err(AppError::msg)?;
+    let new_clip = build_new_clip(
+        ClipContent::Image {
+            width: width as u32,
+            height: height as u32,
+            rgba,
+        },
+        Some("QR Code".into()),
+    );
+    let clip_id = match state.store.insert_clip(new_clip)? {
+        crate::store::InsertOutcome::Inserted(new_id)
+        | crate::store::InsertOutcome::Duplicate(new_id) => new_id,
+    };
+    notify_history_changed(&app);
+    Ok(clip_id)
+}
+
 /// The KeptCraft build the installer offer would download, so the UI can name
 /// the version and its size before anything is fetched.
 #[tauri::command]
@@ -2485,9 +2517,9 @@ pub fn open_settings_section(app: AppHandle, section: String) {
 
 /// Opens the small window used to type a new clip.
 #[tauri::command]
-pub fn open_add_clip_window(app: AppHandle) {
-    log::info!("opening the add-clip window");
-    window::show_add_clip(&app);
+pub fn open_add_clip_window(app: AppHandle, id: Option<i64>) {
+    log::info!("opening the add-clip window (id={id:?})");
+    window::show_add_clip(&app, id);
 }
 
 /// Opens the setup wizard in its own decorated window.
@@ -2505,8 +2537,7 @@ pub fn open_sticky_clip_window(app: AppHandle, state: State<'_, AppState>, id: i
     }
     let detail = state.store.detail(id)?;
     let size = window::sticky_clip_size(&detail);
-    window::show_sticky_clip(&app, id, size);
-    Ok(())
+    crate::sticky_bridge::open(&app, &state, id, size)
 }
 
 /// Copies the text recognised in an image instead of the image itself.
@@ -3154,6 +3185,7 @@ fn notify_history_changed(app: &AppHandle) {
     if let Err(e) = app.emit(EVENT_HISTORY_CHANGED, ()) {
         log::warn!("could not emit the history change event: {e}");
     }
+    crate::sticky_bridge::notify_history_changed();
 }
 
 #[tauri::command]
@@ -3401,6 +3433,7 @@ pub fn update_settings(
     // The settings window is a separate webview; without this the main window
     // would keep its old theme and layout until it was reopened.
     let _ = app.emit(EVENT_SETTINGS_CHANGED, &after);
+    crate::sticky_bridge::notify_settings_changed(after.clone());
 
     // The `::` trigger follows the switch, the token and the deny-list, so it is
     // handed the settings that were just stored rather than the ones the hook was
@@ -4818,6 +4851,17 @@ pub fn copy_text(
 ) -> Result<()> {
     let result = copy_text_inner(&app, &state, &text, source.as_deref());
     copy_outcome(&state, &result);
+    result
+}
+
+pub(crate) fn copy_text_from_bridge(
+    app: &AppHandle,
+    state: &AppState,
+    text: &str,
+    source: Option<&str>,
+) -> Result<()> {
+    let result = copy_text_inner(app, state, text, source);
+    copy_outcome(state, &result);
     result
 }
 

@@ -653,3 +653,13 @@ export function IconNote({ className }: IconProps) {
   );
 }
 
+export function IconArrowUp({ className }: IconProps) {
+  return frame(
+    className,
+    <>
+      <path d="M8 12.6V3.4" />
+      <path d="M4.2 7.2 8 3.4l3.8 3.8" />
+    </>,
+  );
+}
+

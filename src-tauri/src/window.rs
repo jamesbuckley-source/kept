@@ -352,11 +352,21 @@ pub fn open_whats_new<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn show_add_clip<R: Runtime>(app: &AppHandle<R>) {
-    if app.get_webview_window(ADD_CLIP_LABEL).is_some() {
-        if let Err(e) = open_add_clip(app) {
-            log::warn!("could not focus the add-clip window: {e}");
-        }
+/// Opens the "Add / Edit Clip Note" form in its own decorated window.
+///
+/// When `edit_id` is `Some(id)`, the window loads that existing clip note for
+/// editing (and deleting). If the window is already open, it emits an event so the
+/// editor switches to that clip (or clears for a new note) and focuses the window.
+pub fn show_add_clip<R: Runtime>(app: &AppHandle<R>, edit_id: Option<i64>) {
+    if let Some(existing) = app.get_webview_window(ADD_CLIP_LABEL) {
+        let _ = existing.set_title(if edit_id.is_some() {
+            "Edit Clip Note"
+        } else {
+            "New clip"
+        });
+        let _ = existing.emit("add-clip:load", edit_id);
+        let _ = existing.show();
+        let _ = existing.set_focus();
         return;
     }
     // Same constraint as the settings window: webviews have to be created from the
@@ -365,7 +375,7 @@ pub fn show_add_clip<R: Runtime>(app: &AppHandle<R>) {
     if let Err(e) = std::thread::Builder::new()
         .name("add-clip-window".into())
         .spawn(move || {
-            if let Err(e) = open_add_clip(&handle) {
+            if let Err(e) = open_add_clip(&handle, edit_id) {
                 log::warn!("could not open the add-clip window: {e}");
             }
         })
@@ -374,24 +384,39 @@ pub fn show_add_clip<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Opens the "New clip" form in its own decorated window.
+/// Opens the "New clip" / "Edit Clip Note" form in its own decorated window.
 ///
 /// Typing a clip is a short, deliberate act, and it gets a compact window rather
 /// than a pane in the overlay so the history stays visible behind it.
-pub fn open_add_clip<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+pub fn open_add_clip<R: Runtime>(app: &AppHandle<R>, edit_id: Option<i64>) -> tauri::Result<()> {
     const LABEL: &str = ADD_CLIP_LABEL;
     if let Some(existing) = app.get_webview_window(LABEL) {
+        let _ = existing.set_title(if edit_id.is_some() {
+            "Edit Clip Note"
+        } else {
+            "New clip"
+        });
+        let _ = existing.emit("add-clip:load", edit_id);
         let _ = existing.show();
         let _ = existing.set_focus();
         return Ok(());
     }
+    let url = match edit_id {
+        Some(id) => format!("index.html?window=add-clip&id={id}"),
+        None => "index.html?window=add-clip".to_string(),
+    };
+    let title = if edit_id.is_some() {
+        "Edit Clip Note"
+    } else {
+        "New clip"
+    };
     let window = tauri::WebviewWindowBuilder::new(
         app,
         LABEL,
         // Same reason as the settings window: say which window this is in the URL.
-        tauri::WebviewUrl::App("index.html?window=add-clip".into()),
+        tauri::WebviewUrl::App(url.into()),
     )
-    .title("New clip")
+    .title(title)
     .inner_size(460.0, 420.0)
     .min_inner_size(360.0, 280.0)
     .background_color(theme_background(app))
@@ -660,54 +685,6 @@ fn work_area(point: (i32, i32)) -> Option<(i32, i32, i32, i32)> {
 #[cfg(not(windows))]
 fn work_area(_point: (i32, i32)) -> Option<(i32, i32, i32, i32)> {
     None
-}
-
-pub fn show_sticky_clip<R: Runtime>(app: &AppHandle<R>, id: i64, size: (f64, f64)) {    let label = format!("{STICKY_PREFIX}{id}");
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return;
-    }
-
-    let handle = app.clone();
-    if let Err(e) = std::thread::Builder::new()
-        .name(format!("sticky-clip-{id}"))
-        .spawn(move || {
-            if let Err(e) = open_sticky_clip(&handle, id, size) {
-                log::warn!("could not open sticky clip {id}: {e}");
-            }
-        })
-    {
-        log::warn!("could not spawn sticky clip {id} window: {e}");
-    }
-}
-
-fn open_sticky_clip<R: Runtime>(
-    app: &AppHandle<R>,
-    id: i64,
-    size: (f64, f64),
-) -> tauri::Result<()> {
-    let label = format!("{STICKY_PREFIX}{id}");
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
-    }
-    let window = tauri::WebviewWindowBuilder::new(
-        app,
-        label,
-        tauri::WebviewUrl::App(format!("index.html?window=sticky&id={id}").into()),
-    )
-    .title("Sticky clip")
-    .inner_size(size.0, size.1)
-    .min_inner_size(220.0, 160.0)
-    .resizable(true)
-    .decorations(false)
-    .background_color(theme_background(app))
-    .always_on_top(true)
-    .build()?;
-    let _ = window.set_focus();
-    Ok(())
 }
 
 /// Shows the screen-recording bar: the mode toolbar before a recording starts, the

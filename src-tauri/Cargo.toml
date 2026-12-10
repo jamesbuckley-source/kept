@@ -1,6 +1,6 @@
 [package]
 name = "kept"
-version = "1.6.0"
+version = "1.7.0"
 description = "Advanced clipboard management and utilities, with local storage"
 authors = ["Kept"]
 edition = "2024"
@@ -83,9 +83,11 @@ docx-rs = { version = "0.4", default-features = false }
 htmd = "0.7"
 # One Markdown parse feeds the PDF, Word, HTML and plain-text writers.
 pulldown-cmark = { version = "0.13", default-features = false }
-# QR decoding for clipboard pictures and the "Capture QR code" tool. Pure Rust,
-# so every port gets the same decoder with nothing extra to install.
+# QR decoding and encoding for clipboard pictures, "Capture QR code", and
+# "Create QR Code" from hyperlink clips. Pure Rust, so every port gets the same
+# codec with nothing extra to install.
 rqrr = "0.9"
+qrcode = "0.14"
 
 # Face detection runs a vendored YuNet ONNX model on this interpreter: pure Rust,
 # so the installer stays a single self-contained exe with no runtime to ship.
@@ -164,8 +166,6 @@ block2 = "0.6"
 
 [dev-dependencies]
 tempfile = "3"
-# Encodes the QR pictures the decoder tests read, so the round trip is real.
-qrcode = "0.14"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

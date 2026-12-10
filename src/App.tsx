@@ -38,7 +38,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
-import { IconArchive, IconClose, IconCopy, IconExternal, IconFolder, IconGif, IconImage, IconList, IconMail, IconPencil, IconPin, IconPlus, IconSave, IconShield, IconStack, IconTag, IconText, IconTrash, IconVideo } from "./components/icons";
+import { IconArchive, IconClose, IconCopy, IconExternal, IconFolder, IconGif, IconImage, IconList, IconMail, IconPencil, IconPin, IconPlus, IconQrCapture, IconSave, IconShield, IconStack, IconTag, IconText, IconTrash, IconVideo } from "./components/icons";
 import { useDebounced, useHistory, useNow } from "./hooks/useHistory";
 import { useSettings } from "./hooks/useSettings";
 import { useStack } from "./hooks/useStack";
@@ -81,6 +81,7 @@ import {
   copyImagePath,
   copyClipThumbnail,
   createCollection,
+  createQrCode,
   deleteClip,
   deleteClips,
   deleteCollection,
@@ -2508,8 +2509,16 @@ function MainApp() {
       }
       setSelectedIds([]);
       setSelectedId(id);
+      // In the Clip notes view, clicking a clip note opens it directly in the
+      // Add/Edit Clip Note editor so it can be edited further or deleted.
+      if (notesArchive && view.kind === "collection" && view.id === notesArchive.id) {
+        const clicked = items.find((item) => item.id === id);
+        if (clicked?.kind === "text") {
+          openAddClipWindow(id).catch((e) => setError(errorMessage(e)));
+        }
+      }
     },
-    [items, selectedId],
+    [items, notesArchive, selectedId, view],
   );
 
   const clearSelection = useCallback(() => setSelectedIds([]), []);
@@ -2845,6 +2854,21 @@ function MainApp() {
       }
     },
     [applyPatch, settings?.detailPaneOpen],
+  );
+
+  /** Generates a QR code clip from a hyperlink clip and opens it in the properties pane. */
+  const generateQrCode = useCallback(
+    async (clip: ClipSummary) => {
+      try {
+        const createdId = await createQrCode(clip.id);
+        bump();
+        showProperties(createdId);
+        setNotice("Created QR code clip.");
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    },
+    [bump, showProperties],
   );
 
 /**
@@ -3203,6 +3227,13 @@ function MainApp() {
                 onSelect: () => void copyCleanLink(clip),
               },
         );
+        if (!single) {
+          items.push({
+            label: "Create QR Code",
+            icon: <IconQrCapture className="size-3" />,
+            onSelect: () => void generateQrCode(clip),
+          });
+        }
       }
       if (clip.contentKind === "email") {
         const email = clip.preview.trim();
@@ -3448,6 +3479,7 @@ function MainApp() {
       copySilently,
       copyCleanLink,
       copyUncleanedLink,
+      generateQrCode,
       copyTextFromImage,
       copyVideoFileSilently,
       copyVideoUrlSilently,
