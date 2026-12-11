@@ -107,6 +107,61 @@ impl StickyHostState {
     }
 }
 
+/// Dedicated orange sticky-note icon for `KeptSticky` windows in the taskbar / Alt+Tab.
+const STICKY_ICON_PNG: &[u8] = include_bytes!("../icons/sticky-icon.png");
+
+fn sticky_window_icon() -> Option<tauri::image::Image<'static>> {
+    let img = image::load_from_memory(STICKY_ICON_PNG).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some(tauri::image::Image::new_owned(img.into_raw(), w, h))
+}
+
+/// Writes the sticky-note icon as an ICO file and registers the `KeptSticky`
+/// AppUserModelID with it, so Windows shows the orange sticky-note icon on the
+/// taskbar button instead of falling back to the host executable's icon.
+#[cfg(windows)]
+fn register_sticky_app_id(icon_dir: &Path) {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use windows::core::w;
+
+    let _ = std::fs::create_dir_all(icon_dir);
+    let icon_path = icon_dir.join("sticky-icon.ico");
+    if let Ok(img) = image::load_from_memory(STICKY_ICON_PNG) {
+        let _ = img.save_with_format(&icon_path, image::ImageFormat::Ico);
+    }
+
+    let subkey = w!("Software\\Classes\\AppUserModelId\\ikept.it.sticky");
+    unsafe {
+        set_reg_string(HKEY_CURRENT_USER, subkey, w!("DisplayName"), "Kept Sticky");
+        let uri = format!("file:///{}", icon_path.display().to_string().replace('\\', "/"));
+        set_reg_string(HKEY_CURRENT_USER, subkey, w!("IconUri"), &uri);
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("ikept.it.sticky"));
+    }
+}
+
+#[cfg(windows)]
+fn set_reg_string(
+    hkey: windows::Win32::System::Registry::HKEY,
+    subkey: windows::core::PCWSTR,
+    name: windows::core::PCWSTR,
+    value: &str,
+) {
+    use windows::Win32::System::Registry::{REG_SZ, RegSetKeyValueW};
+    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    unsafe {
+        let _ = RegSetKeyValueW(
+            hkey,
+            subkey,
+            name,
+            REG_SZ.0,
+            Some(bytes.as_ptr() as *const core::ffi::c_void),
+            bytes.len() as u32,
+        );
+    }
+}
+
 /// Entry point for `KeptSticky --sticky-host <manifest.json>`.
 pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     let raw = match std::fs::read_to_string(manifest_path) {
@@ -125,6 +180,11 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     };
     // Manifest contains the loopback token; delete it as soon as we've read it.
     let _ = std::fs::remove_file(manifest_path);
+
+    #[cfg(windows)]
+    if let Some(dir) = manifest.discovery_path.parent() {
+        register_sticky_app_id(dir);
+    }
 
     let initial_clip_id = manifest.initial_clip_id;
     let initial_size = (manifest.initial_width, manifest.initial_height);
