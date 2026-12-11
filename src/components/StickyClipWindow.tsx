@@ -48,11 +48,28 @@ export function StickyClipWindow({ id }: { id: number | null }) {
   /** When the last wheel step was taken, so a burst zooms once. */
   const wheelAtRef = useRef(0);
 
+  const revealedRef = useRef(false);
+
   useEffect(() => {
     if (!settings) return;
     applyTheme(settings.theme);
     document.documentElement.style.setProperty("--ui-scale", String(settings.textScale / 100));
   }, [settings]);
+
+  // Sticky windows start hidden (`.visible(false)`) so WebView2 never flashes a
+  // white frame before the theme and clip are ready. Reveal on the next animation
+  // frame once settings + clip (or an error) are painted.
+  useEffect(() => {
+    if (revealedRef.current) return;
+    if (!settings) return;
+    if (id !== null && !clip && !error) return;
+    revealedRef.current = true;
+    const win = getCurrentWindow();
+    const raf = requestAnimationFrame(() => {
+      void win.show().then(() => win.setFocus()).catch(() => undefined);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [settings, clip, error, id]);
 
   useEffect(() => {
     let active = true;

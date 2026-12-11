@@ -2537,7 +2537,7 @@ pub fn open_sticky_clip_window(app: AppHandle, state: State<'_, AppState>, id: i
     }
     let detail = state.store.detail(id)?;
     let size = window::sticky_clip_size(&detail);
-    crate::sticky_bridge::open(&app, &state, id, size)
+    crate::sticky_bridge::open(&app, &state, id, &detail, size)
 }
 
 /// Copies the text recognised in an image instead of the image itself.

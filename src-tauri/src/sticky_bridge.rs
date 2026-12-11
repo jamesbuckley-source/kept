@@ -47,6 +47,9 @@ struct HostSlot {
 }
 
 struct HostTracker {
+    /// Serializes `open(...)` calls so rapid/concurrent clicks can never spawn two
+    /// `KeptSticky` processes or open duplicate windows for the same clip.
+    open_lock: Mutex<()>,
     slot: Mutex<HostSlot>,
     ready_cv: Condvar,
 }
@@ -55,6 +58,7 @@ static TRACKER: OnceLock<HostTracker> = OnceLock::new();
 
 fn tracker() -> &'static HostTracker {
     TRACKER.get_or_init(|| HostTracker {
+        open_lock: Mutex::new(()),
         slot: Mutex::new(HostSlot::default()),
         ready_cv: Condvar::new(),
     })
@@ -191,30 +195,30 @@ fn try_reconnect_existing(
 }
 
 /// Opens (or focuses) a sticky clip window inside the single isolated `KeptSticky` process.
-pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -> Result<()> {
+pub fn open(
+    app: &AppHandle,
+    state: &AppState,
+    clip_id: i64,
+    detail: &crate::models::ClipDetail,
+    size: (f64, f64),
+) -> Result<()> {
+    let t = tracker();
+    let _open_guard = t.open_lock.lock().unwrap_or_else(|e| e.into_inner());
+
     let (main_url, token) = ensure_main_server(app)?;
     let settings = state.store.settings();
     let background_hex = settings.theme.canvas().to_string();
     let disc_path = discovery_path(app);
+    // Serialize `ClipDetail` to a JSON Value once so `KeptSticky` can pre-seed its
+    // cache and render immediately without waiting on an HTTP round-trip.
+    let clip_value: serde_json::Value = serde_json::to_vec(detail)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(serde_json::Value::Null);
 
-    // Fast path: if a sticky host is already running (or mid-spawn), reuse it.
+    // Fast path: if a sticky host is already running, reuse it.
     let existing = {
-        let t = tracker();
         let mut guard = t.slot.lock().unwrap_or_else(|e| e.into_inner());
-
-        // Wait briefly if another call is currently spawning the host.
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while guard.spawning && guard.control_url.is_none() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let (g, _) = t
-                .ready_cv
-                .wait_timeout(guard, remaining)
-                .unwrap_or_else(|e| e.into_inner());
-            guard = g;
-        }
 
         // If we spawned a child ourselves, check whether it's still alive.
         if let Some(child) = guard.child.as_mut()
@@ -239,6 +243,7 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
         let open_url = format!("{control_url}/open");
         let req = StickyOpenRequest {
             clip_id,
+            clip: (!clip_value.is_null()).then_some(clip_value.clone()),
             width: size.0,
             height: size.1,
             background_hex: background_hex.clone(),
@@ -250,7 +255,6 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
             return Ok(());
         }
         // Host died or became unreachable; clear slot and fall through to spawn a fresh one.
-        let t = tracker();
         let mut guard = t.slot.lock().unwrap_or_else(|e| e.into_inner());
         guard.child = None;
         guard.control_url = None;
@@ -266,6 +270,7 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
         media_dir: state.store.media_dir().to_path_buf(),
         discovery_path: disc_path,
         initial_clip_id: clip_id,
+        initial_clip: clip_value,
         initial_width: size.0,
         initial_height: size.1,
         background_hex,
@@ -281,7 +286,6 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
     let exe = ensure_sticky_exe(app)?;
 
     {
-        let t = tracker();
         let mut guard = t.slot.lock().unwrap_or_else(|e| e.into_inner());
         guard.spawning = true;
         guard.control_url = None;
@@ -323,7 +327,6 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
                 Ok(c) => c,
                 Err(err) => {
                     let _ = std::fs::remove_file(&manifest_path);
-                    let t = tracker();
                     let mut guard = t.slot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.spawning = false;
                     guard.control_token = None;
@@ -337,9 +340,23 @@ pub fn open(app: &AppHandle, state: &AppState, clip_id: i64, size: (f64, f64)) -
     };
 
     {
-        let t = tracker();
         let mut guard = t.slot.lock().unwrap_or_else(|e| e.into_inner());
         guard.child = Some(child);
+
+        // Wait until KeptSticky registers its control URL before releasing `open_lock`
+        // so a second "Make Sticky" click reuses this process instead of spawning another.
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while guard.spawning && guard.control_url.is_none() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (g, _) = t
+                .ready_cv
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = g;
+        }
     }
 
     log::info!("launched isolated KeptSticky process ({}) for clip {clip_id}", exe.display());

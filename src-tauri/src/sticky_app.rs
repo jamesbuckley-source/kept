@@ -23,7 +23,6 @@ use crate::error::{AppError, Result};
 use crate::models::ClipContent;
 use crate::settings::Settings;
 
-/// Manifest written by the main Kept process to bootstrap `KeptSticky --sticky-host`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StickyHostManifest {
@@ -38,6 +37,9 @@ pub struct StickyHostManifest {
     pub discovery_path: PathBuf,
     /// Initial clip to open immediately when the host boots.
     pub initial_clip_id: i64,
+    /// Pre-serialised clip detail for the initial clip so the window renders immediately
+    /// without waiting for an HTTP round-trip back to Kept.
+    pub initial_clip: serde_json::Value,
     pub initial_width: f64,
     pub initial_height: f64,
     /// Current theme canvas hex for crisp window backgrounds.
@@ -65,6 +67,7 @@ pub struct StickyReconnectRequest {
 #[serde(rename_all = "camelCase")]
 pub struct StickyOpenRequest {
     pub clip_id: i64,
+    pub clip: Option<serde_json::Value>,
     pub width: f64,
     pub height: f64,
     pub background_hex: String,
@@ -193,6 +196,11 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     let token_for_control = manifest.token.clone();
     let discovery_path_for_exit = manifest.discovery_path.clone();
 
+    let mut initial_cache = HashMap::new();
+    if !manifest.initial_clip.is_null() {
+        initial_cache.insert(initial_clip_id, manifest.initial_clip);
+    }
+
     let state = Arc::new(StickyHostState {
         main: Mutex::new(MainEndpoint {
             url: manifest.main_url,
@@ -201,7 +209,7 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
         control_token: manifest.token,
         media_dir: manifest.media_dir,
         discovery_path: manifest.discovery_path,
-        clip_cache: Mutex::new(HashMap::new()),
+        clip_cache: Mutex::new(initial_cache),
         settings_cache: Mutex::new(manifest.settings),
         background_hex: Mutex::new(manifest.background_hex),
     });
@@ -226,6 +234,13 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
+
+            // `tauri.conf.json` declares a hidden `"main"` window for the primary Kept app.
+            // Destroy it here so KeptSticky only ever owns sticky clip windows and exits
+            // cleanly when the last sticky window is closed.
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.destroy();
+            }
 
             // Start the host's loopback control listener so the main Kept process can
             // ask this single process to open additional sticky windows or broadcast
@@ -326,10 +341,12 @@ fn open_or_focus_window(
         return Ok(());
     }
     let bg = parse_hex_color(background_hex).unwrap_or(tauri::window::Color(11, 14, 20, 255));
-    let window = tauri::WebviewWindowBuilder::new(
+    let bg_param = background_hex.trim().trim_start_matches('#');
+    let url = format!("index.html?window=sticky&id={clip_id}&bg={bg_param}");
+    let mut builder = tauri::WebviewWindowBuilder::new(
         app,
-        label,
-        tauri::WebviewUrl::App(format!("index.html?window=sticky&id={clip_id}").into()),
+        label.clone(),
+        tauri::WebviewUrl::App(url.into()),
     )
     .title("Sticky clip")
     .inner_size(size.0, size.1)
@@ -337,9 +354,30 @@ fn open_or_focus_window(
     .resizable(true)
     .decorations(false)
     .background_color(bg)
-    .always_on_top(true)
-    .build()?;
-    let _ = window.set_focus();
+    // Start hidden until the webview applies the theme and renders its first frame
+    // so Windows never flashes an unstyled white WebView2 surface.
+    .visible(false)
+    .always_on_top(true);
+
+    if let Some(icon) = sticky_window_icon() {
+        builder = builder.icon(icon)?;
+    }
+
+    builder.build()?;
+
+    // Safety fallback: if JS takes unusually long or fails before calling show(),
+    // reveal the window anyway so it can never remain invisibly stuck.
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        if let Some(win) = handle.get_webview_window(&label)
+            && !win.is_visible().unwrap_or(true)
+        {
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    });
+
     Ok(())
 }
 
@@ -347,6 +385,13 @@ fn open_or_focus_window(
 
 #[tauri::command(rename_all = "camelCase")]
 fn get_clip(state: State<'_, Arc<StickyHostState>>, id: i64) -> Result<serde_json::Value> {
+    // Serve pre-seeded clip detail immediately on initial load; `history:changed`
+    // clears the cache so edits always pull fresh data from main Kept.
+    if let Ok(cache) = state.clip_cache.lock()
+        && let Some(cached) = cache.get(&id)
+    {
+        return Ok(cached.clone());
+    }
     let (main_url, main_token) = state.main_endpoint();
     let url = format!("{main_url}/sticky/clip/{id}");
     match get_json::<serde_json::Value>(&url, &main_token) {
@@ -356,34 +401,20 @@ fn get_clip(state: State<'_, Arc<StickyHostState>>, id: i64) -> Result<serde_jso
             }
             Ok(detail)
         }
-        Err(e) => {
-            if let Ok(cache) = state.clip_cache.lock()
-                && let Some(cached) = cache.get(&id)
-            {
-                return Ok(cached.clone());
-            }
-            Err(AppError::msg(format!("could not load clip: {e}")))
-        }
+        Err(e) => Err(AppError::msg(format!("could not load clip: {e}"))),
     }
 }
 
 #[tauri::command]
 fn get_settings(state: State<'_, Arc<StickyHostState>>) -> Result<Settings> {
-    let (main_url, main_token) = state.main_endpoint();
-    let url = format!("{main_url}/sticky/settings");
-    match get_json::<Settings>(&url, &main_token) {
-        Ok(settings) => {
-            if let Ok(mut cache) = state.settings_cache.lock() {
-                *cache = settings.clone();
-            }
-            Ok(settings)
-        }
-        Err(_) => state
-            .settings_cache
-            .lock()
-            .map(|s| s.clone())
-            .map_err(|_| AppError::msg("could not read settings")),
-    }
+    // KeptSticky is initialized with the current settings snapshot and receives
+    // `settings:changed` pushes from main Kept, so returning the cached snapshot
+    // avoids a blocking HTTP round-trip on every sticky window open.
+    state
+        .settings_cache
+        .lock()
+        .map(|s| s.clone())
+        .map_err(|_| AppError::msg("could not read settings"))
 }
 
 #[derive(Serialize)]
@@ -468,7 +499,7 @@ fn handle_control(
         return;
     }
 
-    if content_length > 256 * 1024 {
+    if content_length > 8 * 1024 * 1024 {
         write_http(&mut out, "413 Payload Too Large", b"payload too large");
         return;
     }
@@ -489,6 +520,11 @@ fn handle_control(
             };
             if let Ok(mut bg) = state.background_hex.lock() {
                 *bg = req.background_hex.clone();
+            }
+            if let Some(clip) = req.clip
+                && let Ok(mut cache) = state.clip_cache.lock()
+            {
+                cache.insert(req.clip_id, clip);
             }
             let handle = app.clone();
             let (tx, rx) = std::sync::mpsc::sync_channel::<std::result::Result<(), String>>(1);
@@ -522,6 +558,10 @@ fn handle_control(
             write_http(&mut out, "200 OK", b"ok");
         }
         ("POST", "/history-changed") => {
+            // Invalidate cached clips so sticky windows fetch updated text/vault state.
+            if let Ok(mut cache) = state.clip_cache.lock() {
+                cache.clear();
+            }
             let _ = app.emit("history:changed", ());
             write_http(&mut out, "200 OK", b"ok");
         }
