@@ -1,3 +1,31 @@
+## The colour picker's magnifier keeps up with the pointer
+
+Dragging the colour picker's magnifier across the screen no longer lags behind the mouse. The
+magnifier used to read the screen twice per frame while sharing its thread with the mouse hook, so
+every pointer move waited on a screen read. The hook now has its own thread, the pointer is polled
+every 2 ms, and each frame reads the screen once into reusable buffers — the pointer stays smooth and
+the zoom trails by about one frame. Clicking still picks the exact pixel under the pointer.
+
+## One sticky window per clip, and no white flash
+
+Clicking **Make Sticky** twice quickly can no longer open a second sticky window or start a second
+`KeptSticky` process: the request is serialised and joins the running process. The clip is handed to
+the sticky window up front, so it paints immediately instead of waiting for a round-trip, and sticky
+windows now stay hidden until their theme background and content are drawn — no white flash while a
+clip loads. The unused default window inside `KeptSticky` is gone as well, so the process exits as
+soon as its last sticky window is closed.
+
+## A sticky-note icon for sticky windows
+
+Sticky windows now show their own orange sticky-note icon in the taskbar and in Alt+Tab, instead of
+the main Kept clipboard icon.
+
+## Quick Note footer and header tweaks
+
+The Clip Note header now says *"When markdown detected, saves as markdown, plain text otherwise"*,
+the autosave hint steps out of the way when the footer is too narrow for one line of controls, and
+**New** and **Copy as new** are now icon buttons with tooltips.
+
 ## Fix sticky clip loading error (`duplicate field 'filePaths'`)
 
 Fixed a bug introduced in v1.7.0 where opening any clip as a sticky window in `KeptSticky` failed
