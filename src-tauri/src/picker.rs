@@ -21,6 +21,20 @@ use crate::window;
 
 /// How long a pick waits for the user to click something.
 const PICK_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often the picker polls the pointer while waiting for a click: short
+/// enough that the magnifier keeps up with the cursor and a click is noticed
+/// straight away.
+#[cfg(windows)]
+const PICK_POLL: Duration = Duration::from_millis(2);
+/// How often the magnifier re-reads the screen while the pointer is still, so a
+/// video or animation under the cursor still shows in the popup.
+#[cfg(windows)]
+const MAGNIFIER_REFRESH: Duration = Duration::from_millis(200);
+/// Shortest gap between two screen reads while the pointer moves. A read is much
+/// slower than a repaint, so the frame is simply carried to the cursor's new
+/// position in between.
+#[cfg(windows)]
+const MAGNIFIER_FRAME: Duration = Duration::from_millis(6);
 /// The magnifier samples an odd square so the cursor sits on its centre pixel.
 const ZOOM_PIXELS: i32 = 15;
 const ZOOM_FACTOR: i32 = 12;
@@ -57,15 +71,18 @@ pub fn pick(app: &AppHandle) -> Result<Option<String>> {
     let _cursor = PickerCursor::install();
     // Give the window a moment to leave the screen before the sample is taken.
     std::thread::sleep(Duration::from_millis(180));
-    let magnifier = Magnifier::show();
+    let mut magnifier = Magnifier::show();
     // Swallow clicks while the pick is pending: sampling a colour must not also
     // press a button, open a dropdown or pause a video underneath.
     let blocker = MouseBlocker::install();
+    // `Sleep` is only millisecond-accurate when the timer resolution is raised,
+    // and a coarse timer would throttle the pointer poll.
+    let _resolution = TimerResolution::raise();
 
     let deadline = Instant::now() + PICK_TIMEOUT;
     let outcome: Result<Option<String>> = loop {
         pump();
-        if let Some(magnifier) = &magnifier {
+        if let Some(magnifier) = &mut magnifier {
             magnifier.follow();
         }
         if Instant::now() > deadline {
@@ -80,7 +97,7 @@ pub fn pick(app: &AppHandle) -> Result<Option<String>> {
         if MouseBlocker::clicked() || (blocker.is_none() && pressed(win32::VK_LBUTTON)) {
             break sample_under_cursor().map(Some);
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(PICK_POLL);
     };
 
     drop(blocker);
@@ -323,21 +340,66 @@ impl Drop for PickerCursor {
 
 /// Installs a low-level mouse hook that swallows clicks while a pick is pending.
 ///
-/// A low-level hook is delivered to the thread that installed it, so the picking
-/// loop pumps messages itself; without a pump the hook is never called and the
-/// click would reach the window underneath.
+/// The hook runs on its own thread with a message loop that never stalls. Windows
+/// delivers every pointer event through the installing thread, so a hook sharing
+/// the capture loop would make the whole system's mouse lag behind whenever that
+/// loop is busy — reading the screen for the magnifier, for instance.
 #[cfg(windows)]
-pub(crate) struct MouseBlocker(win32::HHOOK);
+pub(crate) struct MouseBlocker {
+    hook: win32::HHOOK,
+    thread_id: u32,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
 #[cfg(windows)]
 impl MouseBlocker {
     pub(crate) fn install() -> Option<Self> {
         CLICKED.store(false, Ordering::SeqCst);
         *CLICK_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        unsafe {
-            win32::SetWindowsHookExW(win32::WH_MOUSE_LL, Some(win32::block_mouse), None, 0)
-                .ok()
-                .map(Self)
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("kept-pick-hook".into())
+            .spawn(move || unsafe {
+                let mut message = win32::MSG::default();
+                // Create the queue before the id is handed out, so a stop message
+                // posted right after `install` cannot be dropped.
+                let _ = win32::PeekMessageW(&mut message, None, 0, 0, win32::PM_NOREMOVE);
+                let hook =
+                    match win32::SetWindowsHookExW(win32::WH_MOUSE_LL, Some(win32::block_mouse), None, 0)
+                    {
+                        Ok(hook) => hook,
+                        Err(_) => {
+                            let _ = sender.send(None);
+                            return;
+                        }
+                    };
+                if sender
+                    .send(Some((win32::GetCurrentThreadId(), hook.0 as isize)))
+                    .is_err()
+                {
+                    let _ = win32::UnhookWindowsHookEx(hook);
+                    return;
+                }
+                while win32::GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    let _ = win32::TranslateMessage(&message);
+                    let _ = win32::DispatchMessageW(&message);
+                }
+            })
+            .ok()?;
+
+        match receiver.recv() {
+            Ok(Some((thread_id, hook))) => Some(Self {
+                // The handle travels as an integer because it is only ever used on
+                // this thread; the hook itself lives on its own.
+                hook: win32::HHOOK(hook as *mut core::ffi::c_void),
+                thread_id,
+                thread: Some(thread),
+            }),
+            _ => {
+                let _ = thread.join();
+                None
+            }
         }
     }
 
@@ -356,7 +418,16 @@ impl MouseBlocker {
 impl Drop for MouseBlocker {
     fn drop(&mut self) {
         unsafe {
-            let _ = win32::UnhookWindowsHookEx(self.0);
+            let _ = win32::UnhookWindowsHookEx(self.hook);
+        }
+        // The loop only returns on `WM_QUIT`; if that cannot be posted the thread
+        // is left detached rather than joined forever.
+        let stopped = unsafe {
+            win32::PostThreadMessageW(self.thread_id, win32::WM_QUIT, win32::WPARAM(0), win32::LPARAM(0))
+                .is_ok()
+        };
+        if stopped && let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -401,10 +472,117 @@ impl Drop for KeyboardBlocker {
     }
 }
 
+/// Holds the system timer at 1 ms for as long as a pick is pending.
+///
+/// The default timer resolution quantises `Sleep` to ~15 ms, which would make the
+/// pointer poll and the magnifier visibly step rather than glide.
+#[cfg(windows)]
+struct TimerResolution;
+
+#[cfg(windows)]
+impl TimerResolution {
+    fn raise() -> Self {
+        unsafe {
+            win32::timeBeginPeriod(1);
+        }
+        Self
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TimerResolution {
+    fn drop(&mut self) {
+        unsafe {
+            win32::timeEndPeriod(1);
+        }
+    }
+}
+
+/// GDI surfaces reused for every magnifier frame, so a popup following a
+/// fast-moving pointer never creates a device context or bitmap per repaint.
+#[cfg(windows)]
+struct MagnifierBuffers {
+    /// A `ZOOM_PIXELS` square screenshot around the cursor: the zoom is stretched
+    /// from this in memory and the sampled pixel is read from it, so the screen
+    /// itself is read exactly once per frame.
+    sample_dc: win32::HDC,
+    sample_bitmap: win32::HBITMAP,
+    sample_old: win32::HGDIOBJ,
+    /// The composed popup frame, blitted to the window in one go.
+    frame_dc: win32::HDC,
+    frame_bitmap: win32::HBITMAP,
+    frame_old: win32::HGDIOBJ,
+}
+
+#[cfg(windows)]
+impl MagnifierBuffers {
+    fn new(source: win32::HDC) -> Option<Self> {
+        unsafe {
+            let sample_dc = win32::CreateCompatibleDC(Some(source));
+            let sample_bitmap = win32::CreateCompatibleBitmap(source, ZOOM_PIXELS, ZOOM_PIXELS);
+            let frame_dc = win32::CreateCompatibleDC(Some(source));
+            let frame_bitmap =
+                win32::CreateCompatibleBitmap(source, ZOOM_SIZE, ZOOM_SIZE + FOOTER_HEIGHT);
+            if sample_dc.is_invalid()
+                || sample_bitmap.is_invalid()
+                || frame_dc.is_invalid()
+                || frame_bitmap.is_invalid()
+            {
+                if !sample_dc.is_invalid() {
+                    let _ = win32::DeleteDC(sample_dc);
+                }
+                if !sample_bitmap.is_invalid() {
+                    let _ = win32::DeleteObject(sample_bitmap.into());
+                }
+                if !frame_dc.is_invalid() {
+                    let _ = win32::DeleteDC(frame_dc);
+                }
+                if !frame_bitmap.is_invalid() {
+                    let _ = win32::DeleteObject(frame_bitmap.into());
+                }
+                return None;
+            }
+            Some(Self {
+                sample_dc,
+                sample_bitmap,
+                sample_old: win32::SelectObject(sample_dc, sample_bitmap.into()),
+                frame_dc,
+                frame_bitmap,
+                frame_old: win32::SelectObject(frame_dc, frame_bitmap.into()),
+            })
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MagnifierBuffers {
+    fn drop(&mut self) {
+        unsafe {
+            win32::SelectObject(self.sample_dc, self.sample_old);
+            let _ = win32::DeleteObject(self.sample_bitmap.into());
+            let _ = win32::DeleteDC(self.sample_dc);
+            win32::SelectObject(self.frame_dc, self.frame_old);
+            let _ = win32::DeleteObject(self.frame_bitmap.into());
+            let _ = win32::DeleteDC(self.frame_dc);
+        }
+    }
+}
+
 /// A small topmost popup that magnifies the pixels around the cursor and names
 /// the colour under it, so a pick can be aimed instead of guessed.
 #[cfg(windows)]
-struct Magnifier(win32::HWND);
+struct Magnifier {
+    hwnd: win32::HWND,
+    /// The crosshair pen; the outline colour cannot change during a pick.
+    pen: Option<win32::HPEN>,
+    buffers: Option<MagnifierBuffers>,
+    /// Where the popup was last placed, so a still pointer does not move it.
+    placed: Option<(i32, i32)>,
+    /// The cursor position the framed sample was taken at.
+    sampled: Option<(i32, i32)>,
+    sampled_at: Option<Instant>,
+    frame_ready: bool,
+}
 
 #[cfg(windows)]
 impl Magnifier {
@@ -443,17 +621,46 @@ impl Magnifier {
             )
             .ok()?;
             let _ = win32::ShowWindow(hwnd, win32::SW_SHOWNOACTIVATE);
-            Some(Self(hwnd))
+            let pen = win32::CreatePen(
+                win32::PS_SOLID,
+                1,
+                win32::COLORREF(crate::capture::outline_color()),
+            );
+            Some(Self {
+                hwnd,
+                pen: (!pen.is_invalid()).then_some(pen),
+                buffers: None,
+                placed: None,
+                sampled: None,
+                sampled_at: None,
+                frame_ready: false,
+            })
         }
     }
 
-    /// Moves the popup next to the cursor and repaints the zoomed sample.
-    fn follow(&self) {
+    /// Moves the popup next to the cursor and refreshes the zoomed sample.
+    ///
+    /// Moving the popup is cheap and happens on every poll, so it tracks the
+    /// pointer; taking a fresh sample reads the screen and is far slower, so it
+    /// runs at most once per frame interval and the finished frame is simply
+    /// blitted into the new position in between.
+    fn follow(&mut self) {
         unsafe {
             let mut point = win32::POINT::default();
             if win32::GetCursorPos(&mut point).is_err() {
                 return;
             }
+            let moved = self.sampled != Some((point.x, point.y));
+            let since_sample = self
+                .sampled_at
+                .map(|at| at.elapsed())
+                .unwrap_or(Duration::MAX);
+            let refresh = if moved {
+                since_sample >= MAGNIFIER_FRAME
+            } else {
+                since_sample >= MAGNIFIER_REFRESH
+            };
+
             let virtual_left = win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);
             let virtual_top = win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
             let virtual_width = win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);
@@ -473,133 +680,114 @@ impl Magnifier {
             left = left.max(virtual_left);
             top = top.max(virtual_top);
 
-            let _ = win32::SetWindowPos(
-                self.0,
-                Some(win32::HWND_TOPMOST),
-                left,
-                top,
+            let placed = self.placed != Some((left, top));
+            if placed {
+                let _ = win32::SetWindowPos(
+                    self.hwnd,
+                    Some(win32::HWND_TOPMOST),
+                    left,
+                    top,
+                    ZOOM_SIZE,
+                    height,
+                    win32::SWP_NOACTIVATE | win32::SWP_NOREDRAW,
+                );
+                self.placed = Some((left, top));
+            }
+
+            if refresh {
+                self.paint(
+                    point,
+                    (virtual_left, virtual_top),
+                    (virtual_width, virtual_height),
+                );
+                self.sampled = Some((point.x, point.y));
+                self.sampled_at = Some(Instant::now());
+                self.frame_ready = true;
+            } else if placed && self.frame_ready {
+                // The popup moved but the sample is still current: carry the
+                // finished frame over instead of reading the screen again.
+                self.blit();
+            }
+        }
+    }
+
+    /// Copies the finished frame to the window.
+    unsafe fn blit(&self) {
+        let Some(buffers) = &self.buffers else {
+            return;
+        };
+        let window_dc = unsafe { win32::GetDC(Some(self.hwnd)) };
+        if window_dc.is_invalid() {
+            return;
+        }
+        unsafe {
+            let _ = win32::BitBlt(
+                window_dc,
+                0,
+                0,
                 ZOOM_SIZE,
-                height,
-                win32::SWP_NOACTIVATE | win32::SWP_NOREDRAW,
+                ZOOM_SIZE + FOOTER_HEIGHT,
+                Some(buffers.frame_dc),
+                0,
+                0,
+                win32::SRCCOPY,
             );
-            self.paint(
-                point,
-                (virtual_left, virtual_top),
-                (virtual_width, virtual_height),
-            );
+            win32::ReleaseDC(Some(self.hwnd), window_dc);
         }
     }
 
     unsafe fn paint(
-        &self,
+        &mut self,
         cursor: win32::POINT,
         virtual_origin: (i32, i32),
         virtual_size: (i32, i32),
     ) {
         use windows::Win32::Foundation::RECT;
 
+        let desktop = unsafe { win32::GetDesktopWindow() };
         // The desktop DC starts at the virtual-screen origin, so negative
         // coordinates from a monitor left of the primary become valid locals.
-        let screen = unsafe { win32::GetDC(Some(win32::GetDesktopWindow())) };
-        let window_dc = unsafe { win32::GetDC(Some(self.0)) };
-        if screen.is_invalid() || window_dc.is_invalid() {
-            if !screen.is_invalid() {
-                unsafe { win32::ReleaseDC(Some(win32::GetDesktopWindow()), screen) };
-            }
-            if !window_dc.is_invalid() {
-                unsafe { win32::ReleaseDC(Some(self.0), window_dc) };
-            }
+        let screen = unsafe { win32::GetDC(Some(desktop)) };
+        if screen.is_invalid() {
             return;
         }
+
+        if self.buffers.is_none() {
+            self.buffers = MagnifierBuffers::new(screen);
+        }
+        let Some(buffers) = &self.buffers else {
+            unsafe { win32::ReleaseDC(Some(desktop), screen) };
+            return;
+        };
 
         let (virtual_left, virtual_top) = virtual_origin;
         let (virtual_width, virtual_height) = virtual_size;
         let local_x = cursor.x - virtual_left;
         let local_y = cursor.y - virtual_top;
-        let total_height = ZOOM_SIZE + FOOTER_HEIGHT;
 
-        // Compose into an off-screen bitmap and blit once, so the popup never
-        // shows a half-drawn frame while it follows the cursor.
-        let memory_dc = unsafe { win32::CreateCompatibleDC(Some(window_dc)) };
-        let bitmap =
-            unsafe { win32::CreateCompatibleBitmap(window_dc, ZOOM_SIZE, total_height) };
-        if memory_dc.is_invalid() || bitmap.is_invalid() {
-            if !memory_dc.is_invalid() {
-                unsafe { let _ = win32::DeleteDC(memory_dc); }
-            }
-            unsafe {
-                win32::ReleaseDC(Some(self.0), window_dc);
-                win32::ReleaseDC(Some(win32::GetDesktopWindow()), screen);
-            }
-            return;
-        }
-        let old_bitmap = unsafe { win32::SelectObject(memory_dc, bitmap.into()) };
-
-        let footer_top = ZOOM_SIZE;
-        let background = unsafe { win32::CreateSolidBrush(win32::COLORREF(0x0020_2020)) };
-        let all = RECT {
-            left: 0,
-            top: 0,
-            right: ZOOM_SIZE,
-            bottom: total_height,
-        };
-        unsafe {
-            win32::FillRect(memory_dc, &all, background);
-            let _ = win32::DeleteObject(background.into());
-        }
-
-        // Clamping the source rectangle keeps `StretchBlt` valid at the edges.
+        // Clamping the source rectangle keeps every GDI call valid at the edges.
         let half = ZOOM_PIXELS / 2;
         let source_x = (local_x - half).clamp(0, (virtual_width - ZOOM_PIXELS).max(0));
         let source_y = (local_y - half).clamp(0, (virtual_height - ZOOM_PIXELS).max(0));
+
+        // One small copy of the screen is all this frame reads.
         unsafe {
-            win32::SetStretchBltMode(memory_dc, win32::COLORONCOLOR);
-            let _ = win32::StretchBlt(
-                memory_dc,
+            let _ = win32::BitBlt(
+                buffers.sample_dc,
                 0,
                 0,
-                ZOOM_SIZE,
-                ZOOM_SIZE,
+                ZOOM_PIXELS,
+                ZOOM_PIXELS,
                 Some(screen),
                 source_x,
                 source_y,
-                ZOOM_PIXELS,
-                ZOOM_PIXELS,
                 win32::SRCCOPY,
             );
         }
 
-        // Mark the pixel the click will read.
-        let cell_x = (local_x - source_x) * ZOOM_FACTOR;
-        let cell_y = (local_y - source_y) * ZOOM_FACTOR;
-        unsafe {
-            let pen = win32::CreatePen(
-                win32::PS_SOLID,
-                1,
-                win32::COLORREF(crate::capture::outline_color()),
-            );
-            let old_pen = win32::SelectObject(memory_dc, pen.into());
-            let null_brush = win32::GetStockObject(win32::NULL_BRUSH);
-            let old_brush = win32::SelectObject(memory_dc, null_brush);
-            let _ = win32::Rectangle(
-                memory_dc,
-                cell_x,
-                cell_y,
-                cell_x + ZOOM_FACTOR,
-                cell_y + ZOOM_FACTOR,
-            );
-            win32::SelectObject(memory_dc, old_brush);
-            win32::SelectObject(memory_dc, old_pen);
-            let _ = win32::DeleteObject(pen.into());
-        }
-
-        let pixel = unsafe {
-            win32::GetPixel(
-                screen,
-                local_x.clamp(0, virtual_width.saturating_sub(1)),
-                local_y.clamp(0, virtual_height.saturating_sub(1)),
-            )
-        };
+        let sample_x = (local_x - source_x).clamp(0, ZOOM_PIXELS - 1);
+        let sample_y = (local_y - source_y).clamp(0, ZOOM_PIXELS - 1);
+        let pixel = unsafe { win32::GetPixel(buffers.sample_dc, sample_x, sample_y) };
         let color = if pixel.0 == u32::MAX {
             win32::COLORREF(0)
         } else {
@@ -615,54 +803,86 @@ impl Magnifier {
             win32::COLORREF(0x00ff_ffff)
         };
 
-        let chip = unsafe { win32::CreateSolidBrush(color) };
-        let footer = RECT {
-            left: 0,
-            top: footer_top,
-            right: ZOOM_SIZE,
-            bottom: total_height,
-        };
         unsafe {
-            win32::FillRect(memory_dc, &footer, chip);
-            let _ = win32::DeleteObject(chip.into());
-            win32::SetBkMode(memory_dc, win32::TRANSPARENT);
-            win32::SetTextColor(memory_dc, ink);
-            let font = win32::GetStockObject(win32::DEFAULT_GUI_FONT);
-            let old_font = win32::SelectObject(memory_dc, font);
-            for (row, text) in [hex, rgb].iter().enumerate() {
-                let line: Vec<u16> = text.encode_utf16().collect();
-                let x = READOUT_INSET;
-                let y = footer_top + READOUT_INSET + row as i32 * READOUT_LINE_HEIGHT;
-                let _ = win32::TextOutW(memory_dc, x, y, &line);
-            }
-            win32::SelectObject(memory_dc, old_font);
-
-            let _ = win32::BitBlt(
-                window_dc,
+            // Zoom the sample up with nearest-neighbour: crisp pixels, and the
+            // crosshair lands exactly on the cell the click will read.
+            win32::SetStretchBltMode(buffers.frame_dc, win32::COLORONCOLOR);
+            let _ = win32::StretchBlt(
+                buffers.frame_dc,
                 0,
                 0,
                 ZOOM_SIZE,
-                total_height,
-                Some(memory_dc),
+                ZOOM_SIZE,
+                Some(buffers.sample_dc),
                 0,
                 0,
+                ZOOM_PIXELS,
+                ZOOM_PIXELS,
                 win32::SRCCOPY,
             );
-            win32::SelectObject(memory_dc, old_bitmap);
-            let _ = win32::DeleteObject(bitmap.into());
-            let _ = win32::DeleteDC(memory_dc);
-
-            win32::ReleaseDC(Some(self.0), window_dc);
-            win32::ReleaseDC(Some(win32::GetDesktopWindow()), screen);
         }
+
+        // Mark the pixel the click will read.
+        if let Some(pen) = self.pen {
+            let cell_x = sample_x * ZOOM_FACTOR;
+            let cell_y = sample_y * ZOOM_FACTOR;
+            unsafe {
+                let old_pen = win32::SelectObject(buffers.frame_dc, pen.into());
+                let null_brush = win32::GetStockObject(win32::NULL_BRUSH);
+                let old_brush = win32::SelectObject(buffers.frame_dc, null_brush);
+                let _ = win32::Rectangle(
+                    buffers.frame_dc,
+                    cell_x,
+                    cell_y,
+                    cell_x + ZOOM_FACTOR,
+                    cell_y + ZOOM_FACTOR,
+                );
+                win32::SelectObject(buffers.frame_dc, old_brush);
+                win32::SelectObject(buffers.frame_dc, old_pen);
+            }
+        }
+
+        let chip = unsafe { win32::CreateSolidBrush(color) };
+        let footer = RECT {
+            left: 0,
+            top: ZOOM_SIZE,
+            right: ZOOM_SIZE,
+            bottom: ZOOM_SIZE + FOOTER_HEIGHT,
+        };
+        unsafe {
+            win32::FillRect(buffers.frame_dc, &footer, chip);
+            let _ = win32::DeleteObject(chip.into());
+            win32::SetBkMode(buffers.frame_dc, win32::TRANSPARENT);
+            win32::SetTextColor(buffers.frame_dc, ink);
+            let font = win32::GetStockObject(win32::DEFAULT_GUI_FONT);
+            let old_font = win32::SelectObject(buffers.frame_dc, font);
+            for (row, text) in [hex, rgb].iter().enumerate() {
+                let line: Vec<u16> = text.encode_utf16().collect();
+                let x = READOUT_INSET;
+                let y = ZOOM_SIZE + READOUT_INSET + row as i32 * READOUT_LINE_HEIGHT;
+                let _ = win32::TextOutW(buffers.frame_dc, x, y, &line);
+            }
+            win32::SelectObject(buffers.frame_dc, old_font);
+        }
+        unsafe { win32::ReleaseDC(Some(desktop), screen) };
+
+        // Blit the finished frame in one go, so the popup never shows a
+        // half-drawn image while it follows the cursor.
+        unsafe { self.blit() };
     }
 }
 
 #[cfg(windows)]
 impl Drop for Magnifier {
     fn drop(&mut self) {
+        // Release the cached surfaces before the pen, so nothing is deleted while
+        // it is still selected into a device context.
+        self.buffers = None;
         unsafe {
-            let _ = win32::DestroyWindow(self.0);
+            if let Some(pen) = self.pen {
+                let _ = win32::DeleteObject(pen.into());
+            }
+            let _ = win32::DestroyWindow(self.hwnd);
         }
     }
 }
@@ -730,25 +950,28 @@ mod win32 {
     pub use windows::Win32::Graphics::Gdi::{
         BitBlt, COLORONCOLOR, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
         CreateSolidBrush, DEFAULT_GUI_FONT, DeleteDC, DeleteObject, FillRect, GetDC, GetPixel,
-        GetStockObject, NULL_BRUSH, PS_SOLID, Rectangle, ReleaseDC, SRCCOPY, SelectObject, SetBkMode,
-        SetStretchBltMode, SetTextColor, StretchBlt, TRANSPARENT, TextOutW,
+        GetStockObject, HBITMAP, HDC, HGDIOBJ, HPEN, NULL_BRUSH, PS_SOLID, Rectangle, ReleaseDC,
+        SRCCOPY, SelectObject, SetBkMode, SetStretchBltMode, SetTextColor, StretchBlt, TRANSPARENT,
+        TextOutW,
     };
+    pub use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
     pub use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    pub use windows::Win32::System::Threading::GetCurrentThreadId;
     pub use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON,
     };
     pub use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-        GetCursorPos, GetDesktopWindow, GetSystemMetrics, HCURSOR, HHOOK, HICON, HWND_TOPMOST,
-        IDC_CROSS, IDC_HAND, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LoadCursorW, MSG, MSLLHOOKSTRUCT,
-        OCR_NORMAL, PM_REMOVE, PeekMessageW,
+        GetCursorPos, GetDesktopWindow, GetMessageW, GetSystemMetrics, HCURSOR, HHOOK, HICON,
+        HWND_TOPMOST, IDC_CROSS, IDC_HAND, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LoadCursorW, MSG,
+        MSLLHOOKSTRUCT, OCR_NORMAL, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW,
         RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, SPI_SETCURSORS, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOREDRAW,
         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetSystemCursor, SetWindowPos, SetWindowsHookExW,
         ShowWindow, SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
         WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-        WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-        WM_XBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WM_MBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         WS_EX_TRANSPARENT, WS_POPUP,
     };
 
