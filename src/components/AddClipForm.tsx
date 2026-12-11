@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createTextClip, deleteClip, errorMessage, getClip, setClipText } from "../lib/ipc";
 import { isMac } from "../lib/platform";
-import { IconTrash } from "./icons";
+import { IconCopy, IconPlus, IconTrash } from "./icons";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 
 /** How long typing has to pause before the draft is written to the history. */
@@ -265,8 +265,7 @@ export function AddClipForm() {
           {isEditMode ? "Edit Clip Note" : "Add Clip Note"}
         </h1>
         <p className="mt-0.5 text-[11px] text-ink-faint">
-          Markdown formatting is saved as Markdown; everything else stays plain text. Notes are
-          kept forever in Utilities ▸ Clip notes.
+          When markdown detected, saves as markdown, plain text otherwise
         </p>
       </header>
 
@@ -309,42 +308,45 @@ export function AddClipForm() {
         </p>
       )}
 
-      <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
-        <span className="mr-auto text-[10px] text-ink-faint">
+      <footer className="@container flex shrink-0 flex-nowrap items-center gap-1.5 border-t border-edge px-3 py-2">
+        <span className="min-w-0 flex-1 truncate text-[10px] text-ink-faint @max-[340px]:hidden">
           {statusText}
           <span className="ml-1.5">{isMac ? "⌘⏎ to finish" : "Ctrl+Enter to finish"}</span>
         </span>
+        <span className="hidden flex-1 @max-[340px]:block" />
         <button
           type="button"
           onClick={() => void remove()}
           title="Delete note"
           aria-label="Delete note"
           disabled={!text.trim() && savedId.current === null}
-          className="flex items-center justify-center rounded border border-edge bg-panel-2 p-1.5 text-ink-dim transition-colors hover:border-danger/40 hover:bg-danger/15 hover:text-danger disabled:opacity-50"
+          className="flex shrink-0 items-center justify-center rounded border border-edge bg-panel-2 p-1.5 text-ink-dim transition-colors hover:border-danger/40 hover:bg-danger/15 hover:text-danger disabled:opacity-50"
         >
           <IconTrash className="size-3.5" />
         </button>
         <button
           type="button"
           onClick={() => void startNew()}
-          title="Keep this note and start another"
-          className="rounded border border-edge bg-panel-2 px-2.5 py-1 text-[11px] text-ink-dim transition-colors hover:bg-panel-3 hover:text-ink"
+          title="New note — keep this note and start another"
+          aria-label="New note"
+          className="flex shrink-0 items-center justify-center rounded border border-edge bg-panel-2 p-1.5 text-ink-dim transition-colors hover:bg-panel-3 hover:text-ink"
         >
-          New
+          <IconPlus className="size-3.5" />
         </button>
         <button
           type="button"
           onClick={() => void copyAsNew()}
-          title="Keep this clip as it is and start a separate one from the same text"
+          title="Copy as new — keep this clip and start a separate one from the same text"
+          aria-label="Copy as new"
           disabled={!text.trim()}
-          className="rounded border border-edge bg-panel-2 px-2.5 py-1 text-[11px] text-ink-dim transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-50"
+          className="flex shrink-0 items-center justify-center rounded border border-edge bg-panel-2 p-1.5 text-ink-dim transition-colors hover:bg-panel-3 hover:text-ink disabled:opacity-50"
         >
-          Copy as new
+          <IconCopy className="size-3.5" />
         </button>
         <button
           type="button"
           onClick={() => void finish()}
-          className="rounded border border-accent bg-accent px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-accent/90"
+          className="shrink-0 rounded border border-accent bg-accent px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-accent/90"
         >
           Done
         </button>
