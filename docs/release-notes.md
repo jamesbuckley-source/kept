@@ -1,3 +1,10 @@
+## The sticky-note icon actually reaches the taskbar
+
+Sticky windows now really do show the orange sticky-note icon in the taskbar, Alt+Tab and Task View.
+Tauri only fills the window's *small* icon, which is the title bar; the taskbar and Alt+Tab draw the
+*big* icon, and with that empty Windows fell back to the `KeptSticky` executable's icon — the Kept
+clipboard. Each sticky window is now given the sticky-note icon in the slot those surfaces read.
+
 ## The colour picker's magnifier keeps up with the pointer
 
 Dragging the colour picker's magnifier across the screen no longer lags behind the mouse. The
