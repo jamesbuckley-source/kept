@@ -1,3 +1,8 @@
+## Fix sticky clip loading error (`duplicate field 'filePaths'`)
+
+Fixed a bug introduced in v1.7.0 where opening any clip as a sticky window in `KeptSticky` failed
+with `could not load clip: invalid json: duplicate field 'filePaths'`.
+
 ## Sticky clips now run in their own `KeptSticky` process
 
 All sticky clip windows now share a single isolated **`KeptSticky`** process separate from the main

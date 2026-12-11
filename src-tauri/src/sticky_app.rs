@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 use crate::error::{AppError, Result};
-use crate::models::{ClipContent, ClipDetail};
+use crate::models::ClipContent;
 use crate::settings::Settings;
 
 /// Manifest written by the main Kept process to bootstrap `KeptSticky --sticky-host`.
@@ -89,8 +89,11 @@ struct StickyHostState {
     control_token: String,
     media_dir: PathBuf,
     discovery_path: PathBuf,
-    /// Last-seen clip detail per clip ID, so a sticky window stays readable if Kept exits.
-    clip_cache: Mutex<HashMap<i64, ClipDetail>>,
+    /// Last-seen clip detail JSON per clip ID, so a sticky window stays readable if Kept exits.
+    /// Stored as raw `serde_json::Value` because `ClipDetail` flattens `ClipSummary`,
+    /// which shares the `filePaths` field name (valid to serialize to JS, but rejected
+    /// by strict `serde_json` struct deserialization).
+    clip_cache: Mutex<HashMap<i64, serde_json::Value>>,
     /// Last-seen settings snapshot, updated on `settings:changed`.
     settings_cache: Mutex<Settings>,
     /// Current theme background color for newly created sticky windows.
@@ -283,10 +286,10 @@ fn open_or_focus_window(
 // ---- IPC commands (same names as main app so StickyClipWindow works unchanged) ----
 
 #[tauri::command(rename_all = "camelCase")]
-fn get_clip(state: State<'_, Arc<StickyHostState>>, id: i64) -> Result<ClipDetail> {
+fn get_clip(state: State<'_, Arc<StickyHostState>>, id: i64) -> Result<serde_json::Value> {
     let (main_url, main_token) = state.main_endpoint();
     let url = format!("{main_url}/sticky/clip/{id}");
-    match get_json::<ClipDetail>(&url, &main_token) {
+    match get_json::<serde_json::Value>(&url, &main_token) {
         Ok(detail) => {
             if let Ok(mut cache) = state.clip_cache.lock() {
                 cache.insert(id, detail.clone());
@@ -619,4 +622,62 @@ fn parse_hex_color(hex: &str) -> Option<tauri::window::Color> {
     let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
     let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
     Some(tauri::window::Color(r, g, b, 255))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::models::{ClipDetail, ClipKind, ClipSummary};
+
+    #[test]
+    fn clip_detail_json_with_duplicate_file_paths_parses_into_value() {
+        let detail = ClipDetail {
+            summary: ClipSummary {
+                id: 1,
+                kind: ClipKind::Text,
+                content_kind: None,
+                preview: "hello".into(),
+                color: None,
+                source_app: None,
+                created_at: 0,
+                updated_at: 0,
+                pinned: false,
+                copy_count: 1,
+                byte_size: 5,
+                char_count: 5,
+                width: None,
+                height: None,
+                thumb_file: None,
+                image_file: None,
+                image_path: None,
+                file_paths: vec![],
+                animated: false,
+                video: false,
+                motion_pending: false,
+                video_url: None,
+                collection_ids: vec![],
+                tags: vec![],
+                secret_level: None,
+                face_count: 0,
+                url_cleaned: false,
+                has_rich: false,
+                has_ocr: false,
+                has_note: false,
+                split_item_count: 1,
+                file_count: 0,
+                media_locked: false,
+                convert_targets: vec![],
+            },
+            text: Some("hello".into()),
+            file_paths: vec!["C:\\a.txt".into()],
+            ocr_text: None,
+            note: None,
+            uncleaned_url: None,
+        };
+        let bytes = serde_json::to_vec(&detail).expect("serialize ClipDetail");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("parse into Value despite duplicate filePaths");
+        assert_eq!(parsed["id"], 1);
+        assert_eq!(parsed["text"], "hello");
+        assert_eq!(parsed["filePaths"][0], "C:\\a.txt");
+    }
 }
