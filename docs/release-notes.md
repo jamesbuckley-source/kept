@@ -1,9 +1,11 @@
-## The sticky-note icon actually reaches the taskbar
+## The sticky-note icon is in the sticky executable itself
 
-Sticky windows now really do show the orange sticky-note icon in the taskbar, Alt+Tab and Task View.
-Tauri only fills the window's *small* icon, which is the title bar; the taskbar and Alt+Tab draw the
-*big* icon, and with that empty Windows fell back to the `KeptSticky` executable's icon — the Kept
-clipboard. Each sticky window is now given the sticky-note icon in the slot those surfaces read.
+The taskbar, Alt+Tab and Task Manager draw the icon of the *executable* (and of the app's Start-menu
+shortcut), not the window's own icon, so KeptSticky now gives its copy of Kept the orange sticky-note
+icon at every size and registers a **Kept Sticky** Start-menu shortcut that carries it. The copy is a
+real file rather than a hard link to Kept, so the icon can be replaced without touching Kept itself.
+Sticky windows no longer claim a custom app identity that Windows cannot resolve, and Kept's own
+Start-menu shortcut now points at its real icon, so both show proper taskbar buttons.
 
 ## The colour picker's magnifier keeps up with the pointer
 

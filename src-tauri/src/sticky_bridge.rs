@@ -135,6 +135,8 @@ fn ensure_sticky_exe(app: &AppHandle) -> Result<PathBuf> {
 
     for target in candidates {
         if sync_executable(&current, &target).is_ok() {
+            #[cfg(windows)]
+            ensure_sticky_shortcut(&target);
             return Ok(target);
         }
     }
@@ -147,24 +149,173 @@ fn sync_executable(source: &Path, target: &Path) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let src_meta = std::fs::metadata(source)?;
-    if let Ok(dst_meta) = std::fs::metadata(target) {
-        let same_size = src_meta.len() == dst_meta.len();
-        let same_mtime = src_meta.modified().ok() == dst_meta.modified().ok();
-        if same_size && same_mtime {
-            return Ok(());
-        }
-        // Try replacing stale binary; if KeptSticky is already running, removing it may
-        // fail on Windows (sharing violation), in which case we keep the existing file.
-        if std::fs::remove_file(target).is_err() {
-            return Ok(());
-        }
-    }
-    if std::fs::hard_link(source, target).is_ok() {
-        return Ok(());
+    // KeptSticky must be its own file: an earlier build hard-linked it to Kept,
+    // and patching a hard link would rewrite Kept's own icon resources. There is
+    // no cheap freshness check that survives that, so the copy is made afresh
+    // whenever a host has to be spawned.
+    match std::fs::remove_file(target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // A running KeptSticky still holds its executable; reuse that one.
+        Err(_) => return Ok(()),
     }
     std::fs::copy(source, target)?;
+    #[cfg(windows)]
+    if let Err(e) = apply_sticky_icon(target) {
+        log::warn!("could not give KeptSticky its own icon: {e}");
+    }
     Ok(())
+}
+
+/// Gives `KeptSticky` a Start-menu entry that carries the sticky-note icon.
+///
+/// Windows resolves a running window's taskbar button icon and label through the
+/// app's Start-menu shortcut rather than through the window's `WM_SETICON` icon.
+/// Without one, stickies borrow Kept's identity — its clipboard icon — or fall
+/// back to a placeholder. The shortcut points at `KeptSticky` itself, which opens
+/// Kept when started without a manifest.
+#[cfg(windows)]
+fn ensure_sticky_shortcut(exe: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        IPersistFile,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{Interface, PCWSTR};
+
+    let Some(programs) = std::env::var_os("APPDATA").map(|app_data| {
+        Path::new(&app_data)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+    }) else {
+        return;
+    };
+    let link_path = programs.join("Kept Sticky.lnk");
+    let wide = |path: &Path| -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    };
+
+    unsafe {
+        // The caller may already have initialised COM on this thread.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(link) = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) else {
+            return;
+        };
+        let link: IShellLinkW = link;
+        let target = wide(exe);
+        if link.SetPath(PCWSTR(target.as_ptr())).is_err() {
+            return;
+        }
+        // The icon lives in the patched resources of KeptSticky itself.
+        if link.SetIconLocation(PCWSTR(target.as_ptr()), 0).is_err() {
+            return;
+        }
+        let Ok(file) = link.cast::<IPersistFile>() else {
+            return;
+        };
+        let link_wide = wide(&link_path);
+        if let Err(e) = file.Save(PCWSTR(link_wide.as_ptr()), true) {
+            log::warn!("could not write the Kept Sticky shortcut: {e}");
+        }
+    }
+}
+
+/// Rewrites the icon resources of the copy of Kept that hosts sticky windows.
+///
+/// The taskbar, Alt+Tab and Task Manager draw the icon of the executable rather
+/// than the window's `WM_SETICON` icon, so `KeptSticky.exe` has to carry the
+/// sticky-note icon itself; otherwise it shows Kept's clipboard icon.
+#[cfg(windows)]
+fn apply_sticky_icon(exe: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::LibraryLoader::{
+        BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
+    };
+    use windows::core::PCWSTR;
+
+    const RT_ICON: usize = 3;
+    const RT_GROUP_ICON: usize = 14;
+    const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
+
+    let source = image::load_from_memory(crate::sticky_app::STICKY_ICON_PNG)
+        .map_err(|e| std::io::Error::other(format!("could not decode the sticky icon: {e}")))?
+        .to_rgba8();
+    let icons: Vec<Vec<u8>> = SIZES.iter().map(|&size| icon_entry(&source, size)).collect();
+
+    let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let name = |id: usize| PCWSTR(id as *const u16);
+    unsafe {
+        let update = BeginUpdateResourceW(PCWSTR(wide.as_ptr()), false).map_err(|e| {
+            std::io::Error::other(format!("could not open {}: {e}", exe.display()))
+        })?;
+        let write = |kind: usize, id: usize, data: &[u8]| {
+            UpdateResourceW(
+                update,
+                name(kind),
+                name(id),
+                0,
+                Some(data.as_ptr() as *const core::ffi::c_void),
+                data.len() as u32,
+            )
+        };
+        // Ids from 100 up stay clear of the ones the Kept build already uses.
+        for (index, data) in icons.iter().enumerate() {
+            if let Err(e) = write(RT_ICON, 100 + index, data) {
+                let _ = EndUpdateResourceW(update, true);
+                return Err(std::io::Error::other(format!("could not set the sticky icon: {e}")));
+            }
+        }
+
+        let mut group = Vec::with_capacity(6 + SIZES.len() * 14);
+        group.extend_from_slice(&0u16.to_le_bytes());
+        group.extend_from_slice(&1u16.to_le_bytes());
+        group.extend_from_slice(&(SIZES.len() as u16).to_le_bytes());
+        for (index, (&size, data)) in SIZES.iter().zip(&icons).enumerate() {
+            let edge = if size >= 256 { 0 } else { size as u8 };
+            group.extend_from_slice(&[edge, edge, 0, 0]);
+            group.extend_from_slice(&1u16.to_le_bytes());
+            group.extend_from_slice(&32u16.to_le_bytes());
+            group.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            group.extend_from_slice(&((100 + index) as u16).to_le_bytes());
+        }
+        if let Err(e) = write(RT_GROUP_ICON, 1, &group) {
+            let _ = EndUpdateResourceW(update, true);
+            return Err(std::io::Error::other(format!(
+                "could not set the sticky icon group: {e}"
+            )));
+        }
+        EndUpdateResourceW(update, false)
+            .map_err(|e| std::io::Error::other(format!("could not save the sticky icon: {e}")))?;
+    }
+    Ok(())
+}
+
+/// One icon image in the `RT_ICON` on-disk format: a 32-bit DIB with an empty
+/// AND mask, since the alpha channel carries the shape.
+#[cfg(windows)]
+fn icon_entry(source: &image::RgbaImage, size: u32) -> Vec<u8> {
+    let pixels = image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3);
+    let mask_stride = size.div_ceil(32) * 4;
+    let mut out = Vec::with_capacity((40 + size * size * 4 + mask_stride * size) as usize);
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(size as i32).to_le_bytes());
+    out.extend_from_slice(&((size * 2) as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(size * size * 4).to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    for y in (0..size).rev() {
+        for x in 0..size {
+            let pixel = pixels.get_pixel(x, y).0;
+            out.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+    }
+    out.resize(out.len() + (mask_stride * size) as usize, 0);
+    out
 }
 
 /// Checks if a `KeptSticky` process survived an earlier Kept exit and reconnects to it.

@@ -32,6 +32,11 @@
 ; screen ourselves. A normal interactive install leaves this alone: its finish page
 ; offers the same thing.
 !macro NSIS_HOOK_POSTINSTALL
+  ; The template's Start-menu shortcut carries no icon location, which leaves
+  ; Windows (and shell replacements) drawing a placeholder for Kept in the
+  ; taskbar. Point it at the app's own icon.
+  CreateShortcut "$SMPROGRAMS\Kept.lnk" "$INSTDIR\kept.exe" "" "$INSTDIR\kept.exe" 0
+
   IfSilent kept_relaunch kept_no_relaunch
   kept_relaunch:
     Exec '"$INSTDIR\kept.exe"'

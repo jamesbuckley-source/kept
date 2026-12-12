@@ -111,123 +111,12 @@ impl StickyHostState {
 }
 
 /// Dedicated orange sticky-note icon for `KeptSticky` windows in the taskbar / Alt+Tab.
-const STICKY_ICON_PNG: &[u8] = include_bytes!("../icons/sticky-icon.png");
-
-/// The ICO written for the sticky AppUserModelID, loaded once and kept for the
-/// life of the process so every sticky window can share the same taskbar icon.
-#[cfg(windows)]
-static STICKY_TASKBAR_ICON: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+pub(crate) const STICKY_ICON_PNG: &[u8] = include_bytes!("../icons/sticky-icon.png");
 
 fn sticky_window_icon() -> Option<tauri::image::Image<'static>> {
     let img = image::load_from_memory(STICKY_ICON_PNG).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     Some(tauri::image::Image::new_owned(img.into_raw(), w, h))
-}
-
-/// Loads the sticky-note ICO at the size the taskbar and Alt+Tab draw.
-///
-/// Tauri's window icon only fills `ICON_SMALL`, which is the title bar; the
-/// taskbar button, Alt+Tab and the task view all ask for `ICON_BIG`, so without
-/// this they fall back to the icon of the host executable — the Kept clipboard.
-#[cfg(windows)]
-fn load_taskbar_icon(icon_path: &Path) -> isize {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, SM_CXICON, SM_CYICON,
-    };
-    use windows::core::PCWSTR;
-
-    let wide: Vec<u16> = icon_path.as_os_str().encode_wide().chain(Some(0)).collect();
-    unsafe {
-        match LoadImageW(
-            None,
-            PCWSTR(wide.as_ptr()),
-            IMAGE_ICON,
-            GetSystemMetrics(SM_CXICON),
-            GetSystemMetrics(SM_CYICON),
-            LR_LOADFROMFILE,
-        ) {
-            Ok(icon) => icon.0 as isize,
-            Err(e) => {
-                log::warn!("could not load the sticky taskbar icon: {e}");
-                0
-            }
-        }
-    }
-}
-
-/// Gives a sticky window the sticky-note taskbar icon.
-#[cfg(windows)]
-fn apply_taskbar_icon<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{ICON_BIG, SendMessageW, WM_SETICON};
-
-    let Some(&icon) = STICKY_TASKBAR_ICON.get() else {
-        return;
-    };
-    if icon == 0 {
-        return;
-    }
-    let Ok(hwnd) = window.hwnd() else {
-        return;
-    };
-    // SAFETY: the handle belongs to this window, and the icon is a process-wide
-    // GDI object kept alive by the static above.
-    unsafe {
-        SendMessageW(
-            HWND(hwnd.0),
-            WM_SETICON,
-            Some(WPARAM(ICON_BIG as usize)),
-            Some(LPARAM(icon)),
-        );
-    }
-}
-
-/// Writes the sticky-note icon as an ICO file and registers the `KeptSticky`
-/// AppUserModelID with it, so Windows shows the orange sticky-note icon on the
-/// taskbar button instead of falling back to the host executable's icon.
-#[cfg(windows)]
-fn register_sticky_app_id(icon_dir: &Path) {
-    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-    use windows::core::w;
-
-    let _ = std::fs::create_dir_all(icon_dir);
-    let icon_path = icon_dir.join("sticky-icon.ico");
-    if let Ok(img) = image::load_from_memory(STICKY_ICON_PNG) {
-        let _ = img.save_with_format(&icon_path, image::ImageFormat::Ico);
-    }
-    STICKY_TASKBAR_ICON.get_or_init(|| load_taskbar_icon(&icon_path));
-
-    let subkey = w!("Software\\Classes\\AppUserModelId\\ikept.it.sticky");
-    unsafe {
-        set_reg_string(HKEY_CURRENT_USER, subkey, w!("DisplayName"), "Kept Sticky");
-        let uri = format!("file:///{}", icon_path.display().to_string().replace('\\', "/"));
-        set_reg_string(HKEY_CURRENT_USER, subkey, w!("IconUri"), &uri);
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("ikept.it.sticky"));
-    }
-}
-
-#[cfg(windows)]
-fn set_reg_string(
-    hkey: windows::Win32::System::Registry::HKEY,
-    subkey: windows::core::PCWSTR,
-    name: windows::core::PCWSTR,
-    value: &str,
-) {
-    use windows::Win32::System::Registry::{REG_SZ, RegSetKeyValueW};
-    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
-    unsafe {
-        let _ = RegSetKeyValueW(
-            hkey,
-            subkey,
-            name,
-            REG_SZ.0,
-            Some(bytes.as_ptr() as *const core::ffi::c_void),
-            bytes.len() as u32,
-        );
-    }
 }
 
 /// Entry point for `KeptSticky --sticky-host <manifest.json>`.
@@ -248,11 +137,6 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     };
     // Manifest contains the loopback token; delete it as soon as we've read it.
     let _ = std::fs::remove_file(manifest_path);
-
-    #[cfg(windows)]
-    if let Some(dir) = manifest.discovery_path.parent() {
-        register_sticky_app_id(dir);
-    }
 
     let initial_clip_id = manifest.initial_clip_id;
     let initial_size = (manifest.initial_width, manifest.initial_height);
@@ -428,9 +312,7 @@ fn open_or_focus_window(
         builder = builder.icon(icon)?;
     }
 
-    let window = builder.build()?;
-    #[cfg(windows)]
-    apply_taskbar_icon(&window);
+    builder.build()?;
 
     // Safety fallback: if JS takes unusually long or fails before calling show(),
     // reveal the window anyway so it can never remain invisibly stuck.
