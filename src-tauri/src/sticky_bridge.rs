@@ -134,10 +134,13 @@ fn ensure_sticky_exe(app: &AppHandle) -> Result<PathBuf> {
     }
 
     for target in candidates {
-        if sync_executable(&current, &target).is_ok() {
-            #[cfg(windows)]
-            ensure_sticky_shortcut(&target);
-            return Ok(target);
+        match sync_executable(&current, &target) {
+            Ok(recreated) => {
+                #[cfg(windows)]
+                ensure_sticky_shortcut(&target, recreated);
+                return Ok(target);
+            }
+            Err(e) => log::warn!("could not prepare {}: {e}", target.display()),
         }
     }
 
@@ -145,26 +148,55 @@ fn ensure_sticky_exe(app: &AppHandle) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn sync_executable(source: &Path, target: &Path) -> std::io::Result<()> {
+/// Stamp recording which Kept build the patched `KeptSticky` was made from, so an
+/// unchanged copy can be reused instead of writing 56 MB on every spawn.
+fn stamp_path(target: &Path) -> PathBuf {
+    let mut name = target.as_os_str().to_os_string();
+    name.push(".icon-stamp");
+    PathBuf::from(name)
+}
+
+/// Replaces `target` with a copy of `source` carrying the sticky-note icon.
+///
+/// Returns whether the copy was (re)written, so the Start-menu shortcut that
+/// gives the taskbar its icon can be refreshed alongside it.
+fn sync_executable(source: &Path, target: &Path) -> std::io::Result<bool> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // KeptSticky must be its own file: an earlier build hard-linked it to Kept,
-    // and patching a hard link would rewrite Kept's own icon resources. There is
-    // no cheap freshness check that survives that, so the copy is made afresh
-    // whenever a host has to be spawned.
+    let meta = std::fs::metadata(source)?;
+    let signature = format!(
+        "{}:{}",
+        meta.len(),
+        meta.modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_millis())
+            .unwrap_or(0)
+    );
+    let stamp = stamp_path(target);
+    // KeptSticky must be its own file: an earlier build hard-linked it to Kept, and
+    // patching a hard link would rewrite Kept's own icon resources. The stamp only
+    // counts once the copy has been made apart from Kept's file.
+    let current = target.exists()
+        && std::fs::read_to_string(&stamp).is_ok_and(|recorded| recorded.trim() == signature);
+    if current {
+        return Ok(false);
+    }
+
     match std::fs::remove_file(target) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         // A running KeptSticky still holds its executable; reuse that one.
-        Err(_) => return Ok(()),
+        Err(_) => return Ok(false),
     }
     std::fs::copy(source, target)?;
     #[cfg(windows)]
     if let Err(e) = apply_sticky_icon(target) {
         log::warn!("could not give KeptSticky its own icon: {e}");
     }
-    Ok(())
+    let _ = std::fs::write(&stamp, signature);
+    Ok(true)
 }
 
 /// Gives `KeptSticky` a Start-menu entry that carries the sticky-note icon.
@@ -175,7 +207,7 @@ fn sync_executable(source: &Path, target: &Path) -> std::io::Result<()> {
 /// back to a placeholder. The shortcut points at `KeptSticky` itself, which opens
 /// Kept when started without a manifest.
 #[cfg(windows)]
-fn ensure_sticky_shortcut(exe: &Path) {
+fn ensure_sticky_shortcut(exe: &Path, refresh: bool) {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -194,6 +226,9 @@ fn ensure_sticky_shortcut(exe: &Path) {
         return;
     };
     let link_path = programs.join("Kept Sticky.lnk");
+    if !refresh && link_path.exists() {
+        return;
+    }
     let wide = |path: &Path| -> Vec<u16> {
         path.as_os_str().encode_wide().chain(Some(0)).collect()
     };

@@ -3,9 +3,14 @@
 The taskbar, Alt+Tab and Task Manager draw the icon of the *executable* (and of the app's Start-menu
 shortcut), not the window's own icon, so KeptSticky now gives its copy of Kept the orange sticky-note
 icon at every size and registers a **Kept Sticky** Start-menu shortcut that carries it. The copy is a
-real file rather than a hard link to Kept, so the icon can be replaced without touching Kept itself.
-Sticky windows no longer claim a custom app identity that Windows cannot resolve, and Kept's own
-Start-menu shortcut now points at its real icon, so both show proper taskbar buttons.
+real file rather than a hard link to Kept, so the icon can be replaced without touching Kept itself,
+and it is only rebuilt when Kept changes. Sticky windows no longer claim a custom app identity that
+Windows cannot resolve, and Kept's own Start-menu shortcut now points at its real icon, so both show
+proper taskbar buttons.
+
+Windows keeps its own icon cache, so a sticky window that was already cached with the old icon can keep
+showing it until the cache is rebuilt. Closing all sticky windows, restarting Explorer (or the shell),
+or signing out and back in clears it.
 
 ## The colour picker's magnifier keeps up with the pointer
 
