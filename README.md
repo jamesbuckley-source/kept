@@ -774,6 +774,10 @@ All sticky windows share a single isolated **`KeptSticky`** process separate fro
 Opening more stickies reuses that process, closing the last sticky window exits it cleanly, and
 stickied notes stay on screen even if you quit Kept (restarting Kept reconnects automatically).
 
+`KeptSticky` carries its own orange sticky-note icon in the executable and in a **Kept Sticky**
+Start-menu shortcut, so the taskbar, Alt+Tab and Task Manager list stickies under their own icon and
+button rather than borrowing Kept's.
+
 | | |
 |---|---|
 | ![Sticky image](docs/screenshots/sticky-image.png) | ![Sticky note](docs/screenshots/sticky-markdown.png) |
