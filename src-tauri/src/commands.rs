@@ -2530,7 +2530,10 @@ pub fn open_wizard_window(app: AppHandle) {
 }
 
 /// Opens a clip in its own compact, always-on-top window.
-#[tauri::command]
+///
+/// Runs off the main thread: the first sticky of a session spawns the host
+/// process and waits for it to register, and the main window must stay responsive.
+#[tauri::command(async)]
 pub fn open_sticky_clip_window(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
     if id <= 0 {
         return Err(AppError::msg("Clip id must be positive."));

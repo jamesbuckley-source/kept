@@ -120,7 +120,7 @@ fn sticky_window_icon() -> Option<tauri::image::Image<'static>> {
 }
 
 /// Entry point for `KeptSticky --sticky-host <manifest.json>`.
-pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
+pub fn run(manifest_path: &Path, mut context: tauri::Context<tauri::Wry>) {
     let raw = match std::fs::read_to_string(manifest_path) {
         Ok(raw) => raw,
         Err(e) => {
@@ -166,6 +166,11 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
     let state_for_media = Arc::clone(&state);
     let state_for_setup = Arc::clone(&state);
 
+    // The config's hidden `main` window belongs to the primary Kept app. Building
+    // it here would boot a second WebView2 and load the full app bundle only to
+    // destroy it; KeptSticky only ever opens its own sticky windows.
+    context.config_mut().app.windows.clear();
+
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(state)
@@ -183,13 +188,6 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-
-            // `tauri.conf.json` declares a hidden `"main"` window for the primary Kept app.
-            // Destroy it here so KeptSticky only ever owns sticky clip windows and exits
-            // cleanly when the last sticky window is closed.
-            if let Some(main_win) = app.get_webview_window("main") {
-                let _ = main_win.destroy();
-            }
 
             // Start the host's loopback control listener so the main Kept process can
             // ask this single process to open additional sticky windows or broadcast
@@ -230,11 +228,9 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
                 let _ = std::fs::write(&state_for_setup.discovery_path, json);
             }
 
-            // Open the first sticky window right away.
-            open_or_focus_window(&handle, initial_clip_id, initial_size, &initial_bg)?;
-
-            // Announce our control URL back to the main Kept process so subsequent
-            // "Make Sticky" clicks reuse this single process.
+            // Announce the control endpoint before building the first window: the
+            // primary Kept process waits for this, so it is not held up while
+            // WebView2 starts, and the next click can already POST /open.
             let ready = StickyReadyPayload {
                 control_url,
                 pid: std::process::id(),
@@ -246,6 +242,15 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
                 .spawn(move || {
                     let _ = post_json(&ready_url, &ready_token, &ready);
                 })?;
+
+            // Open the first sticky window right away.
+            open_or_focus_window(
+                &handle,
+                &state_for_setup,
+                initial_clip_id,
+                initial_size,
+                &initial_bg,
+            )?;
 
             Ok(())
         })
@@ -279,6 +284,7 @@ pub fn run(manifest_path: &Path, context: tauri::Context<tauri::Wry>) {
 
 fn open_or_focus_window(
     app: &AppHandle,
+    state: &StickyHostState,
     clip_id: i64,
     size: (f64, f64),
     background_hex: &str,
@@ -291,7 +297,13 @@ fn open_or_focus_window(
     }
     let bg = parse_hex_color(background_hex).unwrap_or(tauri::window::Color(11, 14, 20, 255));
     let bg_param = background_hex.trim().trim_start_matches('#');
-    let url = format!("index.html?window=sticky&id={clip_id}&bg={bg_param}");
+    let url = format!("sticky.html?window=sticky&id={clip_id}&bg={bg_param}");
+    // Hand the known clip and settings to the page before any script runs so its
+    // very first render is complete and needs no IPC round-trips.
+    let bootstrap = serde_json::json!({
+        "clip": state.clip_cache.lock().ok().and_then(|cache| cache.get(&clip_id).cloned()),
+        "settings": state.settings_cache.lock().ok().map(|settings| settings.clone()),
+    });
     let mut builder = tauri::WebviewWindowBuilder::new(
         app,
         label.clone(),
@@ -306,7 +318,8 @@ fn open_or_focus_window(
     // Start hidden until the webview applies the theme and renders its first frame
     // so Windows never flashes an unstyled white WebView2 surface.
     .visible(false)
-    .always_on_top(true);
+    .always_on_top(true)
+    .initialization_script(format!("window.__KEPT_STICKY_BOOTSTRAP__ = {bootstrap};"));
 
     if let Some(icon) = sticky_window_icon() {
         builder = builder.icon(icon)?;
@@ -476,12 +489,13 @@ fn handle_control(
                 cache.insert(req.clip_id, clip);
             }
             let handle = app.clone();
+            let open_state = Arc::clone(state);
             let (tx, rx) = std::sync::mpsc::sync_channel::<std::result::Result<(), String>>(1);
             let bg = req.background_hex;
             let clip_id = req.clip_id;
             let size = (req.width, req.height);
             let run = app.run_on_main_thread(move || {
-                let res = open_or_focus_window(&handle, clip_id, size, &bg)
+                let res = open_or_focus_window(&handle, &open_state, clip_id, size, &bg)
                     .map_err(|e| e.to_string());
                 let _ = tx.send(res);
             });

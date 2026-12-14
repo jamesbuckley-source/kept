@@ -12,7 +12,6 @@ import { ClipDetailPane } from "./components/ClipDetailPane";
 import { ClipGrid } from "./components/ClipGrid";
 import { ClipList, scrollRowIntoView } from "./components/ClipList";
 import { ClipPreviewOverlay } from "./components/ClipPreviewOverlay";
-import { StickyClipWindow } from "./components/StickyClipWindow";
 import { displayHex } from "./components/ColorSwatch";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { VaultPrompt } from "./components/VaultPrompt";
@@ -4800,12 +4799,6 @@ export default function App() {
   }
   if (kind === "media-editor") {
     return <MediaEditorWindow />;
-  }
-  if (kind === "sticky") {
-    const rawId = new URLSearchParams(window.location.search).get("id");
-    const parsedId = rawId === null ? Number.NaN : Number(rawId);
-    const id = Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : null;
-    return <StickyClipWindow id={id} />;
   }
   return <MainApp />;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -12,6 +12,7 @@ import { copyText, errorMessage, getClip, mediaUrl, openPath, openUrl } from "..
 import type { ClipDetail } from "../lib/types";
 import { MaskedSecret } from "./SecretPreview";
 import { useSettings } from "../hooks/useSettings";
+import type { StickyBootstrap } from "../lib/stickyBootstrap";
 import { applyTheme } from "../lib/theme";
 
 /** A picture can be zoomed from a quarter size to four times, like the preview. */
@@ -28,8 +29,15 @@ interface Point {
   y: number;
 }
 
-export function StickyClipWindow({ id }: { id: number | null }) {
-  const [clip, setClip] = useState<ClipDetail | null>(null);
+export function StickyClipWindow({
+  id,
+  bootstrap = null,
+}: {
+  id: number | null;
+  bootstrap?: StickyBootstrap | null;
+}) {
+  const seededClip = id === null ? null : bootstrap?.clip ?? null;
+  const [clip, setClip] = useState<ClipDetail | null>(seededClip);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -41,7 +49,7 @@ export function StickyClipWindow({ id }: { id: number | null }) {
   const [pinned, setPinned] = useState(true);
   /** Markdown opens rendered; the toggle keeps the source one click away. */
   const [rendered, setRendered] = useState(true);
-  const { settings } = useSettings();
+  const { settings } = useSettings(bootstrap?.settings ?? null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; origin: Point; pan: Point } | null>(null);
@@ -50,7 +58,7 @@ export function StickyClipWindow({ id }: { id: number | null }) {
 
   const revealedRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!settings) return;
     applyTheme(settings.theme);
     document.documentElement.style.setProperty("--ui-scale", String(settings.textScale / 100));
@@ -89,7 +97,9 @@ export function StickyClipWindow({ id }: { id: number | null }) {
           if (active && currentRequest === request) setError(errorMessage(cause));
         });
     };
-    refresh();
+    // The host injected the clip Kept just serialised, so the window can be
+    // complete on its first render; only later history changes round-trip.
+    if (!seededClip) refresh();
     listen("history:changed", refresh)
       .then((stop) => {
         if (active) unlisten = stop;
@@ -102,11 +112,17 @@ export function StickyClipWindow({ id }: { id: number | null }) {
       active = false;
       unlisten?.();
     };
-  }, [id]);
+  }, [id, seededClip]);
 
   const close = useCallback(() => {
     void getCurrentWindow()
       .close()
+      .catch((cause) => setError(errorMessage(cause)));
+  }, []);
+
+  const minimize = useCallback(() => {
+    void getCurrentWindow()
+      .minimize()
       .catch((cause) => setError(errorMessage(cause)));
   }, []);
 
@@ -271,6 +287,15 @@ export function StickyClipWindow({ id }: { id: number | null }) {
           }`}
         >
           <IconPin className="size-3.5" filled={pinned} />
+        </button>
+        <button
+          type="button"
+          onClick={minimize}
+          aria-label="Minimize sticky clip"
+          title="Minimize"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-ink-dim hover:bg-panel-3 hover:text-ink"
+        >
+          <IconMinus className="size-3.5" />
         </button>
         <button
           type="button"

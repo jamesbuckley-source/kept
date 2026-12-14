@@ -493,6 +493,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // the hook at launch rather than at the next settings write.
     autocomplete::apply(&handle, &settings);
 
+    // Prepare the sticky host executable in the background so the first sticky
+    // window does not wait for the copy/icon patch after a Kept update.
+    crate::sticky_bridge::warm_up(&handle);
+
     // Stay out of the way on every launch except the very first, where the window
     // doubles as an explanation of what just installed itself.
     if !settings.start_hidden || store.is_empty() {

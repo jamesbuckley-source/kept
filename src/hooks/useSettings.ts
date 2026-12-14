@@ -14,12 +14,15 @@ export interface SettingsState {
   clearError: () => void;
 }
 
-export function useSettings(): SettingsState {
-  const [settings, setSettings] = useState<Settings | null>(null);
+export function useSettings(initial: Settings | null = null): SettingsState {
+  const [settings, setSettings] = useState<Settings | null>(initial);
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(initial !== null);
 
   useEffect(() => {
+    // A window that was handed its settings snapshot (the sticky host) renders
+    // immediately and stays current through `settings:changed`.
+    if (initial) return;
     let cancelled = false;
     getSettings()
       .then((loaded) => {
@@ -34,7 +37,7 @@ export function useSettings(): SettingsState {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initial]);
 
   // The settings window is a separate webview, so a change made there has to be
   // pushed here or the main window keeps its old theme and layout.

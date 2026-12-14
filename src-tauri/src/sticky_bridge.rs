@@ -148,6 +148,23 @@ fn ensure_sticky_exe(app: &AppHandle) -> Result<PathBuf> {
     Ok(current)
 }
 
+/// Prepares the patched `KeptSticky` executable while Kept is idle, so the first
+/// `Make Sticky` click after an update does not wait for the one-off copy and icon
+/// patch before the host process can start.
+pub fn warm_up(app: &AppHandle) {
+    let app = app.clone();
+    if let Err(e) = std::thread::Builder::new()
+        .name("sticky-warm-up".into())
+        .spawn(move || {
+            if let Err(e) = ensure_sticky_exe(&app) {
+                log::warn!("could not prepare KeptSticky in advance: {e}");
+            }
+        })
+    {
+        log::warn!("could not start the sticky warm-up thread: {e}");
+    }
+}
+
 /// Stamp recording which Kept build the patched `KeptSticky` was made from, so an
 /// unchanged copy can be reused instead of writing 56 MB on every spawn.
 fn stamp_path(target: &Path) -> PathBuf {
