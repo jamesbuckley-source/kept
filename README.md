@@ -770,6 +770,8 @@ The pin in the sticky's title bar turns *always on top* off and on for that one 
 be dropped behind your work without closing it. Each sticky keeps its own pin: changing *Settings →
 Window → Always on top* for the main window leaves the stickies as they were.
 
+A minimize button beside close tucks a sticky into the taskbar without closing it.
+
 All sticky windows share a single isolated **`KeptSticky`** process separate from the main Kept app.
 Opening more stickies reuses that process, closing the last sticky window exits it cleanly, and
 stickied notes stay on screen even if you quit Kept (restarting Kept reconnects automatically).
