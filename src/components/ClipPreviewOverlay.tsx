@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { clipMotionUrl, clipPreviewImageUrl, clipHasPreviewImage, describeClip } from "../lib/format";
+import { clipMotionUrl, clipPreviewImageUrl, clipShowsPicture, describeClip } from "../lib/format";
 import { mediaUrl } from "../lib/ipc";
 import type { ClipDetail, ClipSummary } from "../lib/types";
 import { AnimatedImage } from "./AnimatedImage";
@@ -390,7 +390,7 @@ export function ClipPreviewOverlay({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={`Preview of the selected ${clipHasPreviewImage(clip) ? "image" : "text"} clip`}
+        aria-label={`Preview of the selected ${clipShowsPicture(clip) ? "image" : "text"} clip`}
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}
         style={
@@ -411,14 +411,14 @@ export function ClipPreviewOverlay({
           <h2 className="text-[11px] font-medium text-ink">
             {videoUrl
               ? "Video preview"
-              : clipHasPreviewImage(clip)
+              : clipShowsPicture(clip)
                 ? "Image preview"
                 : "Text preview"}
           </h2>
           <span className="min-w-0 truncate text-[10px] text-ink-faint">{describeClip(clip)}</span>
           <span className="flex-1" />
           <span className="hidden text-[10px] text-ink-faint sm:inline">
-            {clipHasPreviewImage(clip)
+            {clipShowsPicture(clip)
               ? "← → switch clips · Scroll to zoom · Space or Esc to close"
               : "← → switch clips · Space or Esc to close"}
           </span>
@@ -491,7 +491,7 @@ export function ClipPreviewOverlay({
               </div>
             )}
           </>
-        ) : clipHasPreviewImage(clip) ? (
+        ) : clipShowsPicture(clip) ? (
           <>
             <div className="flex min-h-0 flex-1 p-3">
               {imageUrl ? (

@@ -43,7 +43,7 @@ import { useSettings } from "./hooks/useSettings";
 import { useStack } from "./hooks/useStack";
 import { useUpdater } from "./hooks/useUpdater";
 import { colorSchemeText } from "./lib/colorScheme";
-import { fileUri, clipHasPreviewImage } from "./lib/format";
+import { fileUri, clipHasPreviewImage, clipCanQuickPreview } from "./lib/format";
 import { projectUrl, releaseUrl } from "./lib/links";
 import type { EmojiEntry } from "./lib/emoji";
 import {
@@ -903,7 +903,7 @@ function MainApp() {
   /**
    * Arrow keys inside the quick preview step through the list, moving the
    * selection with the preview so the pane and its loaded payload follow. File
-   * lists have no quick preview, so they are stepped over.
+   * lists without a picture have no quick preview, so they are stepped over.
    */
   const stepPreview = useCallback(
     (delta: -1 | 1) => {
@@ -912,7 +912,7 @@ function MainApp() {
       if (from < 0) return;
       for (let i = from + delta; i >= 0 && i < items.length; i += delta) {
         const candidate = items[i];
-        if (candidate.kind === "files") continue;
+        if (!clipCanQuickPreview(candidate)) continue;
         setSelectedId(candidate.id);
         setPreviewId(candidate.id);
         return;
@@ -3346,9 +3346,9 @@ function MainApp() {
           label: "Quick preview",
           icon: <IconImage className="size-3" />,
           onSelect: () => setPreviewId(clip.id),
-          // A file list has no single thing to show, which is exactly why Space
-          // refuses it too — unless the file it holds is a picture.
-          disabled: !clipHasPreviewImage(clip),
+          // Text clips and pictures preview; a file list only when it holds a
+          // picture, which is exactly what Space refuses too.
+          disabled: !clipCanQuickPreview(clip),
         }),
         {
           label: "Show properties",
@@ -3691,7 +3691,7 @@ function MainApp() {
         if (
           selectedClip &&
           selectedIds.length < 2 &&
-          clipHasPreviewImage(selectedClip)
+          clipCanQuickPreview(selectedClip)
         ) {
           event.preventDefault();
           setPreviewId(selectedClip.id);

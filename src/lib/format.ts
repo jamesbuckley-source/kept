@@ -147,6 +147,16 @@ export function clipHasPreviewImage(clip: ClipSummary): boolean {
   return clip.kind === "files" ? clipFileImageUrl(clip) !== null : clipFullImageUrl(clip) !== null;
 }
 
+/** True when a clip can open in the quick preview: text and image clips, plus a file clip holding a picture. */
+export function clipCanQuickPreview(clip: ClipSummary): boolean {
+  return clip.kind !== "files" || clipFileImageUrl(clip) !== null;
+}
+
+/** True when the quick preview draws the picture panel: image clips, plus a file clip holding a picture. */
+export function clipShowsPicture(clip: ClipSummary): boolean {
+  return clip.kind === "image" || clipFileImageUrl(clip) !== null;
+}
+
 /** Rows in the list can be dragged out; images and files carry their real paths. */
 export function fileUri(path: string): string {
   return `file:///${path.replace(/\\/g, "/")}`;
